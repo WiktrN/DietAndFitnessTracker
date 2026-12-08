@@ -25,14 +25,19 @@ public class HybridProductResearchService : IProductResearchService
         _configuration = configuration;
     }
 
-    public async Task<string> GatherNutritionContextAsync(string userMealText, List<string> extractedProductQueries)
+    public async Task<string> GatherNutritionContextAsync(
+        string userMealText,
+        List<string> extractedProductQueries,
+        string? customTavilyKey = null)
     {
         if (extractedProductQueries == null || extractedProductQueries.Count == 0)
         {
             return string.Empty;
         }
 
-        var tavilyApiKey = _configuration["AiConfig:TavilyApiKey"];
+        var tavilyApiKey = !string.IsNullOrWhiteSpace(customTavilyKey)
+            ? customTavilyKey.Trim()
+            : _configuration["AiConfig:TavilyApiKey"];
         var resultsBuilder = new StringBuilder();
 
         foreach (var rawQuery in extractedProductQueries.Distinct().Take(6))

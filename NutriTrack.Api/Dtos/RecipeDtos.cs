@@ -15,7 +15,8 @@ public record CreateRecipeRequestDto(
     string? Description,
     string? Instructions,
     int Servings,
-    List<CreateRecipeIngredientDto> Ingredients
+    List<CreateRecipeIngredientDto> Ingredients,
+    string? Category = "Obiady"
 );
 
 public record CreateRecipeFromAiRequestDto(
@@ -23,7 +24,8 @@ public record CreateRecipeFromAiRequestDto(
     string? Description,
     string? Instructions,
     int Servings,
-    List<EstimatedItemDto> Items
+    List<EstimatedItemDto> Items,
+    string? Category = "Obiady"
 );
 
 public record RecipeIngredientResponseDto(
@@ -43,6 +45,7 @@ public record RecipeResponseDto(
     string? Description,
     string? Instructions,
     int Servings,
+    string Category,
     double TotalCalories,
     double TotalProtein,
     double TotalCarbs,

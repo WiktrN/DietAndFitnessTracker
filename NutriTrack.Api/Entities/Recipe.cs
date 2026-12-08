@@ -7,6 +7,7 @@ public class Recipe
     public int Servings { get; set; } = 1;
     public string? Instructions { get; set; }
     public int DisplayOrder { get; set; }
+    public string Category { get; set; } = "Obiady";
 
     public List<Ingredient> Ingredients { get; set; } = new();
 }

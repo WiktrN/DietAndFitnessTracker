@@ -65,6 +65,7 @@ public class RecipesController : ControllerBase
             Description = dto.Description?.Trim(),
             Instructions = dto.Instructions?.Trim(),
             Servings = dto.Servings > 0 ? dto.Servings : 1,
+            Category = string.IsNullOrWhiteSpace(dto.Category) ? "Obiady" : dto.Category.Trim(),
             Ingredients = dto.Ingredients.Select(i => new Ingredient
             {
                 Name = i.Name.Trim(),
@@ -111,6 +112,7 @@ public class RecipesController : ControllerBase
         recipe.Description = dto.Description?.Trim();
         recipe.Instructions = dto.Instructions?.Trim();
         recipe.Servings = dto.Servings > 0 ? dto.Servings : 1;
+        recipe.Category = string.IsNullOrWhiteSpace(dto.Category) ? "Obiady" : dto.Category.Trim();
 
         _context.Ingredients.RemoveRange(recipe.Ingredients);
 
@@ -165,6 +167,7 @@ public class RecipesController : ControllerBase
             Description = dto.Description?.Trim(),
             Instructions = dto.Instructions?.Trim(),
             Servings = dto.Servings > 0 ? dto.Servings : 1,
+            Category = string.IsNullOrWhiteSpace(dto.Category) ? "Obiady" : dto.Category.Trim(),
             Ingredients = dto.Items.Select(i => new Ingredient
             {
                 Name = i.Name.Trim(),
@@ -214,6 +217,7 @@ public class RecipesController : ControllerBase
             Description: recipe.Description,
             Instructions: recipe.Instructions,
             Servings: recipe.Servings,
+            Category: string.IsNullOrWhiteSpace(recipe.Category) ? "Obiady" : recipe.Category,
             TotalCalories: Math.Round(recipe.Ingredients.Sum(i => i.Calories), 1),
             TotalProtein: Math.Round(recipe.Ingredients.Sum(i => i.Protein), 1),
             TotalCarbs: Math.Round(recipe.Ingredients.Sum(i => i.Carbs), 1),

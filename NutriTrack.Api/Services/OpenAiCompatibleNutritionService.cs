@@ -21,22 +21,30 @@ public class OpenAiCompatibleNutritionService : INutritionAiService
         _productResearchService = productResearchService;
     }
 
-    public async Task<EstimatedMealResponseDto?> EstimateMealNutritionAsync(string userMealText)
+    public async Task<EstimatedMealResponseDto?> EstimateMealNutritionAsync(
+        string userMealText,
+        string? customGroqKey = null,
+        string? customTavilyKey = null)
     {
-        var apiKey = _configuration["AiConfig:ApiKey"];
+        var apiKey = !string.IsNullOrWhiteSpace(customGroqKey)
+            ? customGroqKey.Trim()
+            : _configuration["AiConfig:ApiKey"];
         var baseUrl = _configuration["AiConfig:BaseUrl"] ?? "https://api.groq.com/openai/v1/chat/completions";
         var model = _configuration["AiConfig:Model"] ?? "openai/gpt-oss-120b";
 
         if (string.IsNullOrWhiteSpace(apiKey))
         {
-            throw new InvalidOperationException("Brak klucza API w konfiguracji AiConfig:ApiKey.");
+            throw new InvalidOperationException("Brak klucza API w konfiguracji AiConfig:ApiKey oraz w Ustawieniach.");
         }
 
         // KROK 1: Ekstrakcja nazw produktów do wyszukania etykiet
         var queries = await ExtractSearchQueriesAsync(userMealText, baseUrl.Trim(), apiKey.Trim(), model.Trim());
 
         // KROK 2: Pobranie twardych danych z Tavily / Open Food Facts
-        var verifiedLabelsContext = await _productResearchService.GatherNutritionContextAsync(userMealText, queries);
+        var verifiedLabelsContext = await _productResearchService.GatherNutritionContextAsync(
+            userMealText,
+            queries,
+            customTavilyKey);
 
         // KROK 3: Finalne obliczenie makro z użyciem znalezionych etykiet
         var systemPrompt = @"
@@ -45,13 +53,13 @@ Analizujesz opis posiłku użytkownika oraz dostarczone dane z etykiet produktó
 
 Zasady obliczeń:
 1. Priorytet etykiet:
-   - Jeśli w sekcji 'DANE Z ETYKIET' znajdują się wartości na 100g/100ml dla danego produktu, użyj ich jako bazy do obliczeń zamiast ogólnych uśrednień.
-   - Jeśli użytkownik podał w opisie konkretną wartość z opakowania (np. '28g białka na opakowanie'), bezwzględnie ją uwzględnij.
+  - Jeśli w sekcji 'DANE Z ETYKIET' znajdują się wartości na 100g/100ml dla danego produktu, użyj ich jako bazy do obliczeń zamiast ogólnych uśrednień.
+  - Jeśli użytkownik podał w opisie konkretną wartość z opakowania (np. '28g białka na opakowanie'), bezwzględnie ją uwzględnij.
 2. Obróbka termiczna i moment ważenia:
-   - Jeśli produkt był ważony PO obróbce termicznej (po usmażeniu, upieczeniu, ugotowaniu, wyjęciu z airfryera), uwzględnij utratę wody (yield factor ~20-25% dla mięs i frytek) lub wchłonięcie wody (kasze, ryż, makaron).
-   - Jeśli podano ważenie PRZED obróbką lub nie podano momentu ważenia, użyj wartości surowego/suchego produktu z etykiety.
+  - Jeśli produkt był ważony PO obróbce termicznej (po usmażeniu, upieczeniu, ugotowaniu, wyjęciu z airfryera), uwzględnij utratę wody (yield factor ~20-25% dla mięs i frytek) lub wchłonięcie wody (kasze, ryż, makaron).
+  - Jeśli podano ważenie PRZED obróbką lub nie podano momentu ważenia, użyj wartości surowego/suchego produktu z etykiety.
 3. Format JSON:
-   - Zwróć WYŁĄCZNIE poprawny obiekt JSON o dokładnie następującej strukturze:
+  - Zwróć WYŁĄCZNIE poprawny obiekt JSON o dokładnie następującej strukturze:
 {
   ""mealName"": ""Krótka nazwa całego posiłku"",
   ""items"": [
