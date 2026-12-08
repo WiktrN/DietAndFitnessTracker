@@ -93,6 +93,7 @@ export interface RecipeResponse {
   totalProtein: number;
   totalCarbs: number;
   totalFat: number;
+  category: string;
   ingredients: RecipeIngredient[];
 }
 
@@ -144,4 +145,10 @@ export interface WorkoutSession {
   finishedAt?: string | null;
   totalVolumeKg: number;
   exercises: SessionExerciseGroup[];
+}
+
+export interface LoggingStreakResponse {
+  currentStreak: number;
+  longestStreak: number;
+  totalLoggedDays: number;
 }

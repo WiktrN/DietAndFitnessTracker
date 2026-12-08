@@ -9,9 +9,38 @@ import type {
   SetLog,
   WorkoutSession,
   WorkoutTemplate,
+  LoggingStreakResponse,
 } from '../types/api';
 
 const API_BASE_URL = 'https://localhost:7281/api';
+const API_KEYS_STORAGE = 'nutritrack_custom_api_keys_v1';
+
+export interface CustomApiKeys {
+  groqApiKey: string;
+  tavilyApiKey: string;
+}
+
+export function loadCustomApiKeys(): CustomApiKeys {
+  try {
+    const raw = localStorage.getItem(API_KEYS_STORAGE);
+    if (!raw) return { groqApiKey: '', tavilyApiKey: '' };
+    return { groqApiKey: '', tavilyApiKey: '', ...JSON.parse(raw) };
+  } catch {
+    return { groqApiKey: '', tavilyApiKey: '' };
+  }
+}
+
+export function saveCustomApiKeys(keys: CustomApiKeys) {
+  localStorage.setItem(API_KEYS_STORAGE, JSON.stringify(keys));
+}
+
+function getAiHeaders(): Record<string, string> {
+  const keys = loadCustomApiKeys();
+  const headers: Record<string, string> = {};
+  if (keys.groqApiKey.trim()) headers['X-Groq-Api-Key'] = keys.groqApiKey.trim();
+  if (keys.tavilyApiKey.trim()) headers['X-Tavily-Api-Key'] = keys.tavilyApiKey.trim();
+  return headers;
+}
 
 async function request<T>(endpoint: string, options?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${endpoint}`, {
@@ -45,12 +74,14 @@ export const api = {
   estimateMealOnly: (text: string) =>
     request<EstimatedMealResponse>('/Nutrition/estimate', {
       method: 'POST',
+      headers: getAiHeaders(),
       body: JSON.stringify({ text }),
     }),
 
   estimateAndLogMeal: (text: string, date?: string, mealCategory = 'Śniadanie') =>
     request<EstimatedAndLoggedMealResponse>('/Nutrition/estimate-and-log', {
       method: 'POST',
+      headers: getAiHeaders(),
       body: JSON.stringify({ text, date: date ?? null, mealCategory }),
     }),
 
@@ -283,4 +314,19 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(orderedIds),
     }),
+
+  getLoggingStreak: (referenceDate?: string) => {
+    const query = referenceDate ? `?referenceDate=${encodeURIComponent(referenceDate)}` : '';
+    return request<LoggingStreakResponse>(`/Nutrition/streak${query}`);
+  },
+
+  // --- CZYSZCZENIE DANYCH Z USTAWIEŃ ---
+  clearMealLogs: () =>
+    request<void>('/data/meal-logs', { method: 'DELETE' }),
+
+  clearRecipes: () =>
+    request<void>('/data/recipes', { method: 'DELETE' }),
+
+  clearWorkouts: () =>
+    request<void>('/data/workouts', { method: 'DELETE' }),
 };

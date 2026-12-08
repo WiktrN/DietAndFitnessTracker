@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Sparkles,
   Trash2,
-  Target,
   Loader2,
   CheckCircle2,
   ChevronLeft,
@@ -10,30 +9,43 @@ import {
   BookmarkPlus,
   Plus,
   X,
+  Flame,
+  AlertTriangle,
 } from 'lucide-react';
 import { api } from '../services/api';
+import { UnifiedCalendar, type CalendarDayVariant } from './UnifiedCalendar';
+import type { MealSlotConfig } from './SettingsView';
 import type {
   DailyCalendarStatus,
   DailyNutritionSummary,
   EstimatedAndLoggedMealResponse,
+  LoggingStreakResponse,
 } from '../types/api';
 
-const MONTHS_PL = [
-  'Styczeń', 'Luty', 'Marzec', 'Kwiecień', 'Maj', 'Czerwiec',
-  'Lipiec', 'Sierpień', 'Wrzesień', 'Październik', 'Listopad', 'Grudzień',
-];
-
-const MEAL_CATEGORIES = ['Śniadanie', 'Obiad', 'Kolacja', 'Przekąska'] as const;
+const MEAL_UNITS = [
+  'g',
+  'ml',
+  'kg',
+  'l',
+  'szt.',
+  'łyżka',
+  'łyżeczka',
+  'szklanka',
+  'miarka',
+  'oz',
+  'gal',
+] as const;
 
 interface TableMealRow {
   amount: string;
-  unit: 'g' | 'ml';
+  unit: string;
   productName: string;
 }
 
 interface NutritionTabProps {
   selectedDate: string;
   onSelectDate: (date: string) => void;
+  mealSlots: MealSlotConfig[];
   refreshTrigger: number;
   lastAiResult: EstimatedAndLoggedMealResponse | null;
   setLastAiResult: (res: EstimatedAndLoggedMealResponse | null) => void;
@@ -42,6 +54,7 @@ interface NutritionTabProps {
 export function NutritionTab({
   selectedDate,
   onSelectDate,
+  mealSlots,
   refreshTrigger,
   lastAiResult,
   setLastAiResult,
@@ -53,29 +66,23 @@ export function NutritionTab({
   const [calendarMonth, setCalendarMonth] = useState<number>(today.getMonth());
   const [showCalendarGrid, setShowCalendarGrid] = useState<boolean>(false);
   const [monthStatuses, setMonthStatuses] = useState<Record<string, DailyCalendarStatus>>({});
-
-  // Elastyczne lata w kalendarzu (zawsze od 2026 do obecnego + 1)
-  const availableYears = useMemo(() => {
-    const maxYear = Math.max(today.getFullYear() + 1, 2027);
-    const years: number[] = [];
-    for (let y = 2026; y <= maxYear; y++) years.push(y);
-    return years;
-  }, [today]);
+  const [streak, setStreak] = useState<LoggingStreakResponse | null>(null);
 
   const [summary, setSummary] = useState<DailyNutritionSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Aktywny formularz przypisany do konkretnej pory dnia (jak w Fitatu: '+' lub 'AI')
+  // Aktywny formularz przypisany do konkretnej pory dnia ('ai' lub 'manual')
   const [activeEntryMode, setActiveEntryMode] = useState<{
     category: string;
     mode: 'ai' | 'manual';
   } | null>(null);
 
-  // Tabelaryczny formularz AI
+  // Tabelaryczny formularz AI + walidacja nieuzupełnionych wierszy
   const [tableRows, setTableRows] = useState<TableMealRow[]>([
     { amount: '', unit: 'g', productName: '' },
   ]);
+  const [aiFormError, setAiFormError] = useState<string | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
 
   // Zapisywanie ostatniego wyniku AI do przepisów
@@ -93,20 +100,6 @@ export function NutritionTab({
     totalFat: 0,
   });
 
-  // Edycja celów
-  const [showGoalEditor, setShowGoalEditor] = useState(false);
-  const [goalForm, setGoalForm] = useState({
-    targetCalories: 2450,
-    targetProtein: 172,
-    targetCarbs: 257,
-    targetFat: 82,
-    effectiveFrom: selectedDate,
-  });
-
-  useEffect(() => {
-    setGoalForm((prev) => ({ ...prev, effectiveFrom: selectedDate }));
-  }, [selectedDate]);
-
   useEffect(() => {
     if (lastAiResult && !aiRecipeName) {
       setAiRecipeName(lastAiResult.mealName);
@@ -117,29 +110,21 @@ export function NutritionTab({
     try {
       setLoading(true);
       setError(null);
-      const [dailyData, statuses] = await Promise.all([
+      const [dailyData, statuses, streakData] = await Promise.all([
         api.getDailySummary(selectedDate),
         api
           .getMonthlyCalendarStatus(calendarYear, calendarMonth + 1)
           .catch(() => [] as DailyCalendarStatus[]),
+        api.getLoggingStreak(todayIso).catch(() => null),
       ]);
       setSummary(dailyData);
+      if (streakData) setStreak(streakData);
 
       const statusMap: Record<string, DailyCalendarStatus> = {};
       statuses.forEach((s) => {
         statusMap[s.date] = s;
       });
       setMonthStatuses(statusMap);
-
-      if (dailyData.goalProgress) {
-        setGoalForm((prev) => ({
-          ...prev,
-          targetCalories: dailyData.goalProgress!.targetCalories,
-          targetProtein: dailyData.goalProgress!.targetProtein,
-          targetCarbs: dailyData.goalProgress!.targetCarbs,
-          targetFat: dailyData.goalProgress!.targetFat,
-        }));
-      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Nie udało się pobrać danych.');
     } finally {
@@ -151,17 +136,6 @@ export function NutritionTab({
     loadData();
   }, [selectedDate, calendarYear, calendarMonth, refreshTrigger]);
 
-  const daysInCalendarMonth = useMemo(() => {
-    const totalDays = new Date(calendarYear, calendarMonth + 1, 0).getDate();
-    return Array.from({ length: totalDays }, (_, i) => {
-      const dayNum = i + 1;
-      const iso = `${calendarYear}-${String(calendarMonth + 1).padStart(2, '0')}-${String(
-        dayNum
-      ).padStart(2, '0')}`;
-      return { dayNum, iso };
-    });
-  }, [calendarYear, calendarMonth]);
-
   const shiftDay = (offset: number) => {
     const current = new Date(selectedDate);
     current.setDate(current.getDate() + offset);
@@ -172,6 +146,7 @@ export function NutritionTab({
   };
 
   const toggleEntryMode = (category: string, mode: 'ai' | 'manual') => {
+    setAiFormError(null);
     if (activeEntryMode?.category === category && activeEntryMode?.mode === mode) {
       setActiveEntryMode(null);
       return;
@@ -192,13 +167,22 @@ export function NutritionTab({
 
   const handleAiTableSubmit = async (e: React.FormEvent, category: string) => {
     e.preventDefault();
-    const validRows = tableRows.filter((r) => r.productName.trim() !== '');
-    if (validRows.length === 0) return;
+    setAiFormError(null);
 
-    const combinedText = validRows
+    const emptyRowsCount = tableRows.filter((r) => r.productName.trim() === '').length;
+    if (emptyRowsCount > 0) {
+      setAiFormError(
+        `Masz ${emptyRowsCount} nieuzupełnion${
+          emptyRowsCount === 1 ? 'y wiersz' : 'e wiersze'
+        } bez nazwy produktu — wpisz nazwę lub usuń pusty wiersz przyciskiem ×.`
+      );
+      return;
+    }
+
+    const combinedText = tableRows
       .map((r) => {
-        const amt = r.amount.trim() ? `${r.amount.trim()}${r.unit} ` : '';
-        return `${amt}${r.productName.trim()}`;
+        const amt = r.amount.trim() ? `${r.amount.trim().slice(0, 6)} ${r.unit} ` : '';
+        return `${amt}${r.productName.trim().slice(0, 60)}`;
       })
       .join(', ');
 
@@ -227,11 +211,11 @@ export function NutritionTab({
 
     try {
       await api.logManualMeal({
-        mealName: manualForm.mealName.trim(),
-        totalCalories: Number(manualForm.totalCalories) || 0,
-        totalProtein: Number(manualForm.totalProtein) || 0,
-        totalCarbs: Number(manualForm.totalCarbs) || 0,
-        totalFat: Number(manualForm.totalFat) || 0,
+        mealName: manualForm.mealName.trim().slice(0, 60),
+        totalCalories: Math.min(Math.max(0, Number(manualForm.totalCalories) || 0), 99999),
+        totalProtein: Math.min(Math.max(0, Number(manualForm.totalProtein) || 0), 9999),
+        totalCarbs: Math.min(Math.max(0, Number(manualForm.totalCarbs) || 0), 9999),
+        totalFat: Math.min(Math.max(0, Number(manualForm.totalFat) || 0), 9999),
         date: `${selectedDate}T12:00:00Z`,
         mealCategory: category,
       });
@@ -248,8 +232,8 @@ export function NutritionTab({
 
     try {
       await api.createRecipeFromAi({
-        name: aiRecipeName.trim(),
-        servings: aiRecipeServings > 0 ? aiRecipeServings : 1,
+        name: aiRecipeName.trim().slice(0, 60),
+        servings: Math.min(Math.max(1, aiRecipeServings || 1), 99),
         items: lastAiResult.items,
       });
       setShowSaveAiRecipe(false);
@@ -268,49 +252,34 @@ export function NutritionTab({
     }
   };
 
-  const handleSaveGoal = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      await api.setNutritionGoal(goalForm);
-      setShowGoalEditor(false);
-      await loadData();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Nie udało się zapisać celu.');
-    }
-  };
-
   const progress = summary?.goalProgress;
+  const enabledSlots = useMemo(
+    () => mealSlots.filter((s) => s.enabled),
+    [mealSlots]
+  );
 
-  const groupedMeals = useMemo(() => {
+  const visibleCategories = useMemo(() => {
+    const names = enabledSlots.map((s) => s.name);
     const meals = summary?.meals ?? [];
-    return MEAL_CATEGORIES.map((cat) => {
-      const items = meals.filter(
-        (m) => (m.mealCategory || '').toLowerCase() === cat.toLowerCase()
-      );
-      return {
-        category: cat,
-        items,
-        calories: Math.round(items.reduce((s, i) => s + i.totalCalories, 0) * 10) / 10,
-        protein: Math.round(items.reduce((s, i) => s + i.totalProtein, 0) * 10) / 10,
-        carbs: Math.round(items.reduce((s, i) => s + i.totalCarbs, 0) * 10) / 10,
-        fat: Math.round(items.reduce((s, i) => s + i.totalFat, 0) * 10) / 10,
-      };
+    meals.forEach((m) => {
+      const cat = m.mealCategory?.trim();
+      if (cat && !names.some((n) => n.toLowerCase() === cat.toLowerCase())) {
+        names.push(cat);
+      }
     });
-  }, [summary]);
+    return names;
+  }, [enabledSlots, summary]);
 
-  const uncategorizedMeals = useMemo(() => {
-    const meals = summary?.meals ?? [];
-    return meals.filter(
-      (m) =>
-        !MEAL_CATEGORIES.some(
-          (c) => c.toLowerCase() === (m.mealCategory || '').toLowerCase()
-        )
-    );
-  }, [summary]);
+  const getDayVariant = (iso: string): CalendarDayVariant => {
+    const status = monthStatuses[iso]?.status;
+    if (status === 'OnTarget') return 'ontarget';
+    if (status === 'Partial') return 'partial';
+    return 'empty';
+  };
 
   return (
     <div className="space-y-4">
-      {/* Pasek daty + Cel */}
+      {/* Pasek daty + Seria dni pod rząd (Streak) */}
       <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-3 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 flex-wrap">
@@ -346,185 +315,49 @@ export function NutritionTab({
             )}
           </div>
 
-          <button
-            onClick={() => setShowGoalEditor(!showGoalEditor)}
-            className="flex items-center gap-1.5 text-xs font-semibold bg-zinc-800 hover:bg-zinc-700 text-zinc-200 px-3 py-2 rounded-xl transition"
-          >
-            <Target className="w-4 h-4 text-amber-400" />
-            Cel
-          </button>
+          {streak && (
+            <div
+              className="flex items-center gap-1.5 bg-amber-500/15 border border-amber-500/30 text-amber-400 px-3 py-1.5 rounded-xl text-xs font-bold shrink-0"
+              title={`Najdłuższa seria: ${streak.longestStreak} dni`}
+            >
+              <Flame className="w-4 h-4 fill-amber-400/30" />
+              <span>
+                {streak.currentStreak}{' '}
+                {streak.currentStreak === 1 ? 'dzień' : 'dni'}
+              </span>
+            </div>
+          )}
         </div>
 
-        {/* Rozwijany kalendarz */}
+        {/* Rozwijany ujednolicony kalendarz */}
         {showCalendarGrid && (
-          <div className="pt-2 border-t border-zinc-800 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex gap-1.5 flex-wrap">
-                {availableYears.map((yr) => (
-                  <button
-                    key={yr}
-                    onClick={() => setCalendarYear(yr)}
-                    className={`px-3 py-1 rounded-lg text-xs font-bold transition ${
-                      calendarYear === yr
-                        ? 'bg-amber-500 text-zinc-950'
-                        : 'bg-zinc-950 text-zinc-400 hover:text-white'
-                    }`}
-                  >
-                    {yr}
-                  </button>
-                ))}
-              </div>
-              <select
-                value={calendarMonth}
-                onChange={(e) => setCalendarMonth(Number(e.target.value))}
-                className="bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1 text-xs text-zinc-200"
-              >
-                {MONTHS_PL.map((m, idx) => (
-                  <option key={m} value={idx}>
-                    {m}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="grid grid-cols-7 gap-1.5">
-              {daysInCalendarMonth.map(({ dayNum, iso }) => {
-                const isSelected = iso === selectedDate;
-                const isToday = iso === todayIso;
-                const statusInfo = monthStatuses[iso];
-                const status = statusInfo?.status ?? 'Empty';
-
-                let colorClass = 'bg-zinc-950/70 text-zinc-400 hover:bg-zinc-800';
-                if (status === 'OnTarget') {
-                  colorClass =
-                    'bg-emerald-500/25 border border-emerald-500/60 text-emerald-300';
-                } else if (status === 'Partial') {
-                  colorClass = 'bg-sky-500/20 border border-sky-500/50 text-sky-300';
-                }
-
-                if (isSelected) {
-                  colorClass += ' ring-2 ring-amber-400';
-                } else if (isToday) {
-                  colorClass += ' ring-1 ring-amber-400/80 font-extrabold text-amber-300';
-                }
-
-                return (
-                  <button
-                    key={iso}
-                    onClick={() => {
-                      onSelectDate(iso);
-                      setShowCalendarGrid(false);
-                    }}
-                    className={`relative py-2 rounded-lg text-xs font-semibold transition ${colorClass}`}
-                  >
-                    {dayNum}
-                    {isToday && (
-                      <span className="absolute bottom-0.5 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-amber-400" />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="flex flex-wrap items-center justify-center gap-3 text-[11px] text-zinc-400 pt-1">
-              <span className="flex items-center gap-1">
-                <span className="w-2.5 h-2.5 rounded-sm ring-1 ring-amber-400 inline-block" />
-                Dzisiaj
-              </span>
-              <span className="flex items-center gap-1">
-                <span className="w-2.5 h-2.5 rounded-sm bg-sky-500/40 border border-sky-500 inline-block" />
-                Uzupełnione
-              </span>
-              <span className="flex items-center gap-1">
-                <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500/40 border border-emerald-500 inline-block" />
-                Idealne makro
-              </span>
-            </div>
+          <div className="pt-2 border-t border-zinc-800">
+            <UnifiedCalendar
+              year={calendarYear}
+              month={calendarMonth}
+              onChangeYear={setCalendarYear}
+              onChangeMonth={setCalendarMonth}
+              selectedDate={selectedDate}
+              onSelectDate={(iso) => {
+                onSelectDate(iso);
+                setShowCalendarGrid(false);
+              }}
+              getDayVariant={getDayVariant}
+              legend={[
+                { label: 'Dzisiaj', className: 'ring-1 ring-amber-400' },
+                {
+                  label: 'Uzupełnione',
+                  className: 'bg-sky-500/40 border border-sky-500',
+                },
+                {
+                  label: 'Idealne makro',
+                  className: 'bg-emerald-500/40 border border-emerald-500',
+                },
+              ]}
+            />
           </div>
         )}
       </div>
-
-      {/* Edytor celów makro */}
-      {showGoalEditor && (
-        <form
-          onSubmit={handleSaveGoal}
-          className="bg-zinc-900 border border-amber-500/30 rounded-2xl p-4 space-y-3"
-        >
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <h3 className="text-sm font-semibold text-amber-400">Dzienny cel makroskładników</h3>
-            <div className="flex items-center gap-1.5 text-xs">
-              <span className="text-zinc-400">Od dnia:</span>
-              <input
-                type="date"
-                value={goalForm.effectiveFrom}
-                onChange={(e) => setGoalForm({ ...goalForm, effectiveFrom: e.target.value })}
-                className="bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1 text-xs text-zinc-200"
-              />
-            </div>
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div>
-              <label className="block text-xs text-zinc-400 mb-1">Kalorie</label>
-              <input
-                type="number"
-                value={goalForm.targetCalories}
-                onChange={(e) =>
-                  setGoalForm({ ...goalForm, targetCalories: Number(e.target.value) })
-                }
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-zinc-400 mb-1">Białko (g)</label>
-              <input
-                type="number"
-                value={goalForm.targetProtein}
-                onChange={(e) =>
-                  setGoalForm({ ...goalForm, targetProtein: Number(e.target.value) })
-                }
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-zinc-400 mb-1">Węgle (g)</label>
-              <input
-                type="number"
-                value={goalForm.targetCarbs}
-                onChange={(e) =>
-                  setGoalForm({ ...goalForm, targetCarbs: Number(e.target.value) })
-                }
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-zinc-400 mb-1">Tłuszcze (g)</label>
-              <input
-                type="number"
-                value={goalForm.targetFat}
-                onChange={(e) =>
-                  setGoalForm({ ...goalForm, targetFat: Number(e.target.value) })
-                }
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm"
-              />
-            </div>
-          </div>
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setShowGoalEditor(false)}
-              className="px-3 py-2 text-xs text-zinc-400 hover:text-white"
-            >
-              Anuluj
-            </button>
-            <button
-              type="submit"
-              className="bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-sm px-4 py-2 rounded-xl"
-            >
-              Zapisz cele
-            </button>
-          </div>
-        </form>
-      )}
 
       {error && (
         <div className="bg-red-950/60 border border-red-800 text-red-200 text-xs rounded-2xl p-3">
@@ -533,12 +366,12 @@ export function NutritionTab({
       )}
 
       {/* Karta bilansu dnia */}
-      <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3.5">
-        <div className="flex items-end justify-between">
-          <div>
+      <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3.5 overflow-hidden">
+        <div className="flex items-end justify-between gap-2">
+          <div className="min-w-0">
             <p className="text-[11px] uppercase tracking-wider text-zinc-400">Bilans dnia</p>
-            <p className="text-2xl sm:text-3xl font-bold text-white mt-0.5">
-              {summary?.totalCalories ?? 0}{' '}
+            <p className="text-2xl sm:text-3xl font-bold text-white mt-0.5 truncate">
+              {Math.round(summary?.totalCalories ?? 0)}{' '}
               <span className="text-sm font-normal text-zinc-400">
                 {progress ? `/ ${progress.targetCalories} kcal` : 'kcal'}
               </span>
@@ -546,15 +379,15 @@ export function NutritionTab({
           </div>
           {progress && (
             <span
-              className={`text-xs font-semibold px-2.5 py-1 rounded-full ${
+              className={`text-xs font-semibold px-2.5 py-1 rounded-full shrink-0 ${
                 progress.remainingCalories >= 0
                   ? 'bg-emerald-500/15 text-emerald-400'
                   : 'bg-red-500/15 text-red-400'
               }`}
             >
               {progress.remainingCalories >= 0
-                ? `Zostało ${progress.remainingCalories} kcal`
-                : `Nadwyżka ${Math.abs(progress.remainingCalories)} kcal`}
+                ? `Zostało ${Math.round(progress.remainingCalories)} kcal`
+                : `Nadwyżka ${Math.round(Math.abs(progress.remainingCalories))} kcal`}
             </span>
           )}
         </div>
@@ -571,21 +404,21 @@ export function NutritionTab({
         <div className="grid grid-cols-3 gap-2.5">
           <MacroBox
             label="Białko"
-            current={summary?.totalProtein ?? 0}
+            current={Math.round((summary?.totalProtein ?? 0) * 10) / 10}
             target={progress?.targetProtein}
             percentage={progress?.proteinPercentage}
             color="bg-sky-400"
           />
           <MacroBox
             label="Węgle"
-            current={summary?.totalCarbs ?? 0}
+            current={Math.round((summary?.totalCarbs ?? 0) * 10) / 10}
             target={progress?.targetCarbs}
             percentage={progress?.carbsPercentage}
             color="bg-emerald-400"
           />
           <MacroBox
             label="Tłuszcze"
-            current={summary?.totalFat ?? 0}
+            current={Math.round((summary?.totalFat ?? 0) * 10) / 10}
             target={progress?.targetFat}
             percentage={progress?.fatPercentage}
             color="bg-rose-400"
@@ -593,19 +426,19 @@ export function NutritionTab({
         </div>
       </div>
 
-      {/* Baner ostatniego posiłku AI (z opcją zapisania w Przepisach) */}
+      {/* Baner ostatniego posiłku AI */}
       {lastAiResult && (
-        <div className="bg-emerald-950/30 border border-emerald-800/50 rounded-2xl p-3.5 space-y-2.5">
+        <div className="bg-emerald-950/30 border border-emerald-800/50 rounded-2xl p-3.5 space-y-2.5 overflow-hidden">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-emerald-400 text-xs font-semibold">
+            <div className="flex items-center gap-2 text-emerald-400 text-xs font-semibold min-w-0">
               <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>
+              <span className="truncate">
                 Ostatni posiłek AI ({lastAiResult.mealCategory}): {lastAiResult.mealName}
               </span>
             </div>
             <button
               onClick={() => setLastAiResult(null)}
-              className="text-xs text-zinc-400 hover:text-zinc-200"
+              className="text-xs text-zinc-400 hover:text-zinc-200 shrink-0"
             >
               Zamknij
             </button>
@@ -631,17 +464,21 @@ export function NutritionTab({
             >
               <input
                 type="text"
+                maxLength={60}
                 value={aiRecipeName}
                 onChange={(e) => setAiRecipeName(e.target.value)}
-                placeholder="Nazwa przepisu"
-                className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-1.5 text-xs"
+                placeholder="Nazwa przepisu (max 60 znaków)"
+                className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-1.5 text-xs text-white"
               />
               <input
                 type="number"
                 min={1}
+                max={99}
                 value={aiRecipeServings}
-                onChange={(e) => setAiRecipeServings(Number(e.target.value))}
-                className="w-16 bg-zinc-950 border border-zinc-800 rounded-xl px-2 py-1.5 text-xs text-center"
+                onChange={(e) =>
+                  setAiRecipeServings(Math.min(99, Math.max(1, Number(e.target.value))))
+                }
+                className="no-spinner w-16 bg-zinc-950 border border-zinc-800 rounded-xl px-2 py-1.5 text-xs text-center text-white"
               />
               <button
                 type="submit"
@@ -654,14 +491,20 @@ export function NutritionTab({
         </div>
       )}
 
-      {/* Kafelki posiłków dnia w stylu Fitatu: Śniadanie, Obiad, Kolacja, Przekąska */}
+      {/* Kafelki posiłków dnia skonfigurowane w Ustawieniach */}
       {loading ? (
         <div className="text-center py-8 text-zinc-500 text-sm">Ładowanie jadłospisu...</div>
       ) : (
         <div className="space-y-3">
-          {MEAL_CATEGORIES.map((category) => {
-            const group = groupedMeals.find((g) => g.category === category);
-            const items = group?.items ?? [];
+          {visibleCategories.map((category) => {
+            const items = (summary?.meals ?? []).filter(
+              (m) => (m.mealCategory || '').toLowerCase() === category.toLowerCase()
+            );
+            const calories = Math.round(items.reduce((s, i) => s + i.totalCalories, 0) * 10) / 10;
+            const protein = Math.round(items.reduce((s, i) => s + i.totalProtein, 0) * 10) / 10;
+            const carbs = Math.round(items.reduce((s, i) => s + i.totalCarbs, 0) * 10) / 10;
+            const fat = Math.round(items.reduce((s, i) => s + i.totalFat, 0) * 10) / 10;
+
             const isAiOpen =
               activeEntryMode?.category === category && activeEntryMode?.mode === 'ai';
             const isManualOpen =
@@ -672,49 +515,47 @@ export function NutritionTab({
                 key={category}
                 className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden"
               >
-                {/* Nagłówek sekcji posiłku + przyciski AI oraz + */}
+                {/* Nagłówek sekcji + przyciski AI i + tej samej wielkości */}
                 <div className="p-3.5 flex items-center justify-between gap-2 bg-zinc-900">
-                  <div>
-                    <h3 className="text-base font-bold text-white">{category}</h3>
-                    <p className="text-xs text-zinc-400 mt-0.5">
-                      <span className="text-amber-400 font-semibold">
-                        {group?.calories ?? 0} kcal
-                      </span>{' '}
-                      • B: {group?.protein ?? 0}g • W: {group?.carbs ?? 0}g • T: {group?.fat ?? 0}g
+                  <div className="min-w-0">
+                    <h3 className="text-base font-bold text-white truncate">{category}</h3>
+                    <p className="text-xs text-zinc-400 mt-0.5 truncate">
+                      <span className="text-amber-400 font-semibold">{calories} kcal</span> • B:{' '}
+                      {protein}g • W: {carbs}g • T: {fat}g
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
                       onClick={() => toggleEntryMode(category, 'ai')}
-                      className={`h-10 px-3 rounded-xl font-bold text-xs flex items-center gap-1.5 transition ${
+                      className={`h-9 px-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1 transition ${
                         isAiOpen
                           ? 'bg-amber-500 text-zinc-950'
                           : 'bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-400'
                       }`}
-                      title={`Dodaj do ${category} za pomocą AI`}
+                      title={`Dodaj do ${category} przez AI`}
                     >
-                      <Sparkles className="w-4 h-4" />
+                      <Sparkles className="w-3.5 h-3.5" />
                       <span>AI</span>
                     </button>
 
                     <button
                       type="button"
                       onClick={() => toggleEntryMode(category, 'manual')}
-                      className={`w-10 h-10 rounded-xl font-bold flex items-center justify-center transition ${
+                      className={`w-9 h-9 rounded-xl font-bold flex items-center justify-center transition ${
                         isManualOpen
                           ? 'bg-zinc-200 text-zinc-950'
                           : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-100'
                       }`}
-                      title={`Dodaj produkt ręcznie do ${category}`}
+                      title={`Dodaj ręcznie do ${category}`}
                     >
-                      <Plus className="w-5 h-5" />
+                      <Plus className="w-4 h-4" />
                     </button>
                   </div>
                 </div>
 
-                {/* Rozwijany formularz AI dla tej konkretnej pory dnia */}
+                {/* Formularz AI z walidacją pustych wierszy i szeroką gamą miar */}
                 {isAiOpen && (
                   <form
                     onSubmit={(e) => handleAiTableSubmit(e, category)}
@@ -733,47 +574,61 @@ export function NutritionTab({
                       </button>
                     </div>
 
+                    {aiFormError && (
+                      <div className="bg-red-950/60 border border-red-800 text-red-200 text-xs rounded-xl p-2.5 flex items-center gap-2">
+                        <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+                        <span>{aiFormError}</span>
+                      </div>
+                    )}
+
                     {tableRows.map((row, idx) => (
                       <div key={idx} className="grid grid-cols-12 gap-1.5 items-center">
-                        <div className="col-span-4 flex">
+                        <div className="col-span-5 flex">
                           <input
                             type="number"
+                            inputMode="decimal"
                             min={0}
+                            max={99999}
                             step="any"
                             value={row.amount}
                             onChange={(e) => {
                               const copy = [...tableRows];
-                              copy[idx].amount = e.target.value;
+                              copy[idx].amount = e.target.value.slice(0, 6);
                               setTableRows(copy);
                             }}
                             placeholder="200"
-                            className="w-full bg-zinc-900 border border-zinc-800 rounded-l-xl px-2 py-2 text-xs text-center text-white"
+                            className="no-spinner w-full bg-zinc-900 border border-zinc-800 rounded-l-xl px-2 py-2 text-xs text-center text-white focus:outline-none focus:border-amber-500"
                           />
                           <select
                             value={row.unit}
                             onChange={(e) => {
                               const copy = [...tableRows];
-                              copy[idx].unit = e.target.value as 'g' | 'ml';
+                              copy[idx].unit = e.target.value;
                               setTableRows(copy);
                             }}
-                            className="bg-zinc-900 border-y border-r border-zinc-800 rounded-r-xl px-1.5 py-2 text-xs text-zinc-400"
+                            className="bg-zinc-900 border-y border-r border-zinc-800 rounded-r-xl px-1.5 py-2 text-xs text-zinc-300"
                           >
-                            <option value="g">g</option>
-                            <option value="ml">ml</option>
+                            {MEAL_UNITS.map((u) => (
+                              <option key={u} value={u}>
+                                {u}
+                              </option>
+                            ))}
                           </select>
                         </div>
 
-                        <div className={tableRows.length > 1 ? 'col-span-7' : 'col-span-8'}>
+                        <div className={tableRows.length > 1 ? 'col-span-6' : 'col-span-7'}>
                           <input
                             type="text"
+                            maxLength={60}
                             value={row.productName}
                             onChange={(e) => {
                               const copy = [...tableRows];
                               copy[idx].productName = e.target.value;
                               setTableRows(copy);
+                              if (aiFormError) setAiFormError(null);
                             }}
-                            placeholder="Nazwa produktu i firma..."
-                            className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-zinc-100"
+                            placeholder="Nazwa produktu..."
+                            className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-2.5 py-2 text-xs text-zinc-100 focus:outline-none focus:border-amber-500"
                           />
                         </div>
 
@@ -781,10 +636,12 @@ export function NutritionTab({
                           <div className="col-span-1 flex justify-center">
                             <button
                               type="button"
-                              onClick={() =>
-                                setTableRows(tableRows.filter((_, i) => i !== idx))
-                              }
+                              onClick={() => {
+                                setTableRows(tableRows.filter((_, i) => i !== idx));
+                                setAiFormError(null);
+                              }}
                               className="p-1 text-zinc-500 hover:text-red-400"
+                              title="Usuń wiersz"
                             >
                               <X className="w-4 h-4" />
                             </button>
@@ -809,7 +666,7 @@ export function NutritionTab({
 
                       <button
                         type="submit"
-                        disabled={aiLoading || tableRows.every((r) => !r.productName.trim())}
+                        disabled={aiLoading}
                         className="inline-flex items-center gap-1.5 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-zinc-950 font-bold text-xs px-4 py-2 rounded-xl"
                       >
                         {aiLoading ? (
@@ -828,7 +685,7 @@ export function NutritionTab({
                   </form>
                 )}
 
-                {/* Rozwijany formularz ręczny (+) dla tej pory dnia */}
+                {/* Formularz ręczny (+) */}
                 {isManualOpen && (
                   <form
                     onSubmit={(e) => handleManualSubmit(e, category)}
@@ -849,12 +706,13 @@ export function NutritionTab({
 
                     <input
                       type="text"
+                      maxLength={60}
                       value={manualForm.mealName}
                       onChange={(e) =>
                         setManualForm({ ...manualForm, mealName: e.target.value })
                       }
-                      placeholder="np. Skyr pitny Piątnica 330ml"
-                      className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs"
+                      placeholder="np. Skyr pitny Piątnica 330ml (max 60 znaków)"
+                      className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white"
                     />
 
                     <div className="grid grid-cols-4 gap-2 text-center">
@@ -862,60 +720,72 @@ export function NutritionTab({
                         <span className="block text-[10px] text-zinc-500">Kcal</span>
                         <input
                           type="number"
+                          inputMode="decimal"
+                          min={0}
+                          max={99999}
                           step="any"
                           value={manualForm.totalCalories || ''}
                           onChange={(e) =>
                             setManualForm({
                               ...manualForm,
-                              totalCalories: Number(e.target.value),
+                              totalCalories: Math.min(99999, Math.max(0, Number(e.target.value.slice(0, 6)))),
                             })
                           }
-                          className="w-full bg-zinc-900 border border-zinc-800 rounded-lg py-1.5 text-xs text-center"
+                          className="no-spinner w-full bg-zinc-900 border border-zinc-800 rounded-lg py-1.5 text-xs text-center text-white"
                         />
                       </div>
                       <div>
                         <span className="block text-[10px] text-zinc-500">Białko (g)</span>
                         <input
                           type="number"
+                          inputMode="decimal"
+                          min={0}
+                          max={9999}
                           step="any"
                           value={manualForm.totalProtein || ''}
                           onChange={(e) =>
                             setManualForm({
                               ...manualForm,
-                              totalProtein: Number(e.target.value),
+                              totalProtein: Math.min(9999, Math.max(0, Number(e.target.value.slice(0, 5)))),
                             })
                           }
-                          className="w-full bg-zinc-900 border border-zinc-800 rounded-lg py-1.5 text-xs text-center"
+                          className="no-spinner w-full bg-zinc-900 border border-zinc-800 rounded-lg py-1.5 text-xs text-center text-white"
                         />
                       </div>
                       <div>
                         <span className="block text-[10px] text-zinc-500">Węgle (g)</span>
                         <input
                           type="number"
+                          inputMode="decimal"
+                          min={0}
+                          max={9999}
                           step="any"
                           value={manualForm.totalCarbs || ''}
                           onChange={(e) =>
                             setManualForm({
                               ...manualForm,
-                              totalCarbs: Number(e.target.value),
+                              totalCarbs: Math.min(9999, Math.max(0, Number(e.target.value.slice(0, 5)))),
                             })
                           }
-                          className="w-full bg-zinc-900 border border-zinc-800 rounded-lg py-1.5 text-xs text-center"
+                          className="no-spinner w-full bg-zinc-900 border border-zinc-800 rounded-lg py-1.5 text-xs text-center text-white"
                         />
                       </div>
                       <div>
                         <span className="block text-[10px] text-zinc-500">Tłuszcz (g)</span>
                         <input
                           type="number"
+                          inputMode="decimal"
+                          min={0}
+                          max={9999}
                           step="any"
                           value={manualForm.totalFat || ''}
                           onChange={(e) =>
                             setManualForm({
                               ...manualForm,
-                              totalFat: Number(e.target.value),
+                              totalFat: Math.min(9999, Math.max(0, Number(e.target.value.slice(0, 5)))),
                             })
                           }
-                          className="w-full bg-zinc-900 border border-zinc-800 rounded-lg py-1.5 text-xs text-center"
+                          className="no-spinner w-full bg-zinc-900 border border-zinc-800 rounded-lg py-1.5 text-xs text-center text-white"
                         />
                       </div>
                     </div>
@@ -931,7 +801,7 @@ export function NutritionTab({
                   </form>
                 )}
 
-                {/* Lista produktów zapisanych w tej porze dnia */}
+                {/* Zapisane produkty w tej porze dnia */}
                 {items.length > 0 && (
                   <div className="px-3.5 pb-2.5 pt-1 border-t border-zinc-800/70 divide-y divide-zinc-800/60">
                     {items.map((meal) => (
@@ -939,16 +809,18 @@ export function NutritionTab({
                         key={meal.id}
                         className="py-2 flex items-center justify-between gap-2"
                       >
-                        <div>
-                          <p className="text-xs font-medium text-zinc-200">{meal.mealName}</p>
-                          <p className="text-[11px] text-zinc-400">
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-medium text-zinc-200 break-words [overflow-wrap:anywhere]">
+                            {meal.mealName}
+                          </p>
+                          <p className="text-[11px] text-zinc-400 truncate">
                             {meal.totalCalories} kcal • B: {meal.totalProtein}g • W:{' '}
                             {meal.totalCarbs}g • T: {meal.totalFat}g
                           </p>
                         </div>
                         <button
                           onClick={() => handleDeleteMeal(meal.id)}
-                          className="p-2 text-zinc-500 hover:text-red-400 rounded-lg"
+                          className="p-2 text-zinc-500 hover:text-red-400 rounded-lg shrink-0"
                           title="Usuń pozycję"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -960,31 +832,6 @@ export function NutritionTab({
               </div>
             );
           })}
-
-          {uncategorizedMeals.length > 0 && (
-            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-3.5 space-y-2">
-              <h3 className="text-xs font-semibold text-zinc-400">Inne wpisy</h3>
-              <div className="divide-y divide-zinc-800/60">
-                {uncategorizedMeals.map((meal) => (
-                  <div key={meal.id} className="py-2 flex items-center justify-between gap-2">
-                    <div>
-                      <p className="text-xs font-medium text-zinc-200">{meal.mealName}</p>
-                      <p className="text-[11px] text-zinc-400">
-                        {meal.totalCalories} kcal • B: {meal.totalProtein}g • W:{' '}
-                        {meal.totalCarbs}g • T: {meal.totalFat}g
-                      </p>
-                    </div>
-                    <button
-                      onClick={() => handleDeleteMeal(meal.id)}
-                      className="p-2 text-zinc-500 hover:text-red-400 rounded-lg"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
         </div>
       )}
     </div>
@@ -1005,9 +852,9 @@ function MacroBox({
   color: string;
 }) {
   return (
-    <div className="bg-zinc-950/70 border border-zinc-800/80 rounded-xl p-2.5 space-y-1">
+    <div className="bg-zinc-950/70 border border-zinc-800/80 rounded-xl p-2.5 space-y-1 min-w-0 overflow-hidden">
       <p className="text-[11px] text-zinc-400">{label}</p>
-      <p className="text-xs sm:text-sm font-bold text-zinc-100">
+      <p className="text-xs sm:text-sm font-bold text-zinc-100 truncate">
         {current}g
         {target !== undefined && (
           <span className="text-[11px] font-normal text-zinc-500"> / {target}g</span>

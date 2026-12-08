@@ -1,1 +1,103 @@
 @import "tailwindcss";
+html,
+body {
+  overflow-x: clip;
+  scrollbar-width: none; /* Firefox */
+  -ms-overflow-style: none; /* IE/Edge */
+}
+
+html::-webkit-scrollbar,
+body::-webkit-scrollbar,
+*::-webkit-scrollbar {
+  display: none; /* Chrome, Safari, Brave, Edge */
+}
+
+/* Ukrycie strzałek góra/dół w polach wpisywania ilości/gramatury */
+input[type='number'].no-spinner::-webkit-outer-spin-button,
+input[type='number'].no-spinner::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+input[type='number'].no-spinner {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+/* Ustawienia dostępności i wyglądu (sterowane atrybutami na <html>) */
+html[data-font-scale='small'] {
+  font-size: 92%;
+}
+
+html[data-font-scale='normal'] {
+  font-size: 100%;
+}
+
+html[data-font-scale='large'] {
+  font-size: 112%;
+}
+
+html[data-font-scale='xlarge'] {
+  font-size: 124%;
+}
+
+html[data-bold-text='true'] body {
+  font-weight: 600;
+}
+
+/* Jasny motyw */
+html[data-theme='light'] body {
+  background-color: #f4f4f5;
+  color: #18181b;
+}
+
+html[data-theme='light'] .bg-zinc-950,
+html[data-theme='light'] .bg-zinc-950\/95,
+html[data-theme='light'] .bg-zinc-950\/90,
+html[data-theme='light'] .bg-zinc-950\/80,
+html[data-theme='light'] .bg-zinc-950\/70,
+html[data-theme='light'] .bg-zinc-950\/60 {
+  background-color: #f4f4f5 !important;
+}
+
+html[data-theme='light'] .bg-zinc-900,
+html[data-theme='light'] .bg-zinc-900\/95,
+html[data-theme='light'] .bg-zinc-900\/50 {
+  background-color: #ffffff !important;
+}
+
+html[data-theme='light'] .bg-zinc-800 {
+  background-color: #e4e4e7 !important;
+}
+
+html[data-theme='light'] .border-zinc-900,
+html[data-theme='light'] .border-zinc-800,
+html[data-theme='light'] .border-zinc-800\/80,
+html[data-theme='light'] .border-zinc-800\/70,
+html[data-theme='light'] .border-zinc-700 {
+  border-color: #d4d4d8 !important;
+}
+
+html[data-theme='light'] .text-white,
+html[data-theme='light'] .text-zinc-100,
+html[data-theme='light'] .text-zinc-200 {
+  color: #18181b !important;
+}
+
+html[data-theme='light'] .text-zinc-300 {
+  color: #3f3f46 !important;
+}
+
+html[data-theme='light'] .text-zinc-400,
+html[data-theme='light'] .text-zinc-500 {
+  color: #52525b !important;
+}
+
+html[data-theme='light'] .text-amber-400 {
+  color: #d97706 !important;
+}
+
+html[data-theme='light'] .text-emerald-400,
+html[data-theme='light'] .text-emerald-300 {
+  color: #059669 !important;
+}
