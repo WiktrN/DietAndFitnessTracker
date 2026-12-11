@@ -20,6 +20,7 @@ import {
 import { api } from '../services/api';
 import { playRestFinishedSound } from '../utils/sound';
 import { UnifiedCalendar } from './UnifiedCalendar';
+import { translations, useLanguage } from '../utils/i18n';
 import type { SetLog, WorkoutSession, WorkoutTemplate } from '../types/api';
 
 const MUSCLE_GROUPS = [
@@ -40,6 +41,21 @@ function parseUtcTimestamp(iso: string): number {
 }
 
 export function WorkoutTab() {
+  const [lang] = useLanguage();
+  const isEn = lang === 'en';
+  const t = translations[lang];
+
+  const translateMuscleGroup = (mg: string) => {
+    if (!isEn) return mg;
+    const lower = mg.toLowerCase();
+    if (lower === 'klatka') return 'Chest';
+    if (lower === 'plecy') return 'Back';
+    if (lower === 'nogi') return 'Legs';
+    if (lower === 'barki') return 'Shoulders';
+    if (lower === 'brzuch') return 'Abs';
+    return mg;
+  };
+
   const today = useMemo(() => new Date(), []);
 
   const [subView, setSubView] = useState<'plans' | 'history'>('plans');
@@ -49,11 +65,9 @@ export function WorkoutTab() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Tryb zarządzania kolejnością i usuwaniem planów
   const [managePlansMode, setManagePlansMode] = useState(false);
   const [confirmDeleteTemplate, setConfirmDeleteTemplate] = useState<WorkoutTemplate | null>(null);
 
-  // Widok Historia
   const [histYear, setHistYear] = useState(today.getFullYear());
   const [histMonth, setHistMonth] = useState(today.getMonth());
   const [historySessions, setHistorySessions] = useState<WorkoutSession[]>([]);
@@ -62,32 +76,28 @@ export function WorkoutTab() {
   const [expandedHistoryId, setExpandedHistoryId] = useState<number | null>(null);
   const [confirmDeleteSession, setConfirmDeleteSession] = useState<WorkoutSession | null>(null);
 
-  // Rozwijane podglądy planów
   const [expandedTemplateId, setExpandedTemplateId] = useState<number | null>(null);
-
-  // Tryb edycji serii
   const [editingSetsExercises, setEditingSetsExercises] = useState<Record<string, boolean>>({});
+  const [cardioDistances, setCardioDistances] = useState<Record<number, string>>({});
 
-  // Dopisywanie nowego ćwiczenia do aktywnej lub edytowanej sesji
   const [showAddExerciseForm, setShowAddExerciseForm] = useState(false);
   const [newExerciseForm, setNewExerciseForm] = useState({
     exerciseName: '',
     muscleGroup: 'Plecy',
     exerciseType: 'Strength' as 'Strength' | 'Cardio',
     restSeconds: 120,
+    cardioIncline: 7,
+    cardioDistanceKm: 2.5,
   });
 
-  // Wycentrowane okno modalne potwierdzenia zakończenia przy nieodhaczonych seriach
   const [unfinishedWarningCount, setUnfinishedWarningCount] = useState<number | null>(null);
 
-  // Stoper treningu i timer przerwy
   const [elapsedWorkoutSeconds, setElapsedWorkoutSeconds] = useState(0);
   const [restRemaining, setRestRemaining] = useState<number>(0);
   const [restTotal, setRestTotal] = useState<number>(0);
   const [restExerciseName, setRestExerciseName] = useState<string>('');
   const soundPlayedRef = useRef<boolean>(false);
 
-  // Kreator nowego planu (na górze) oraz edytor istniejącego planu (inline w karcie)
   const [showNewPlanForm, setShowNewPlanForm] = useState(false);
   const [editingTemplateId, setEditingTemplateId] = useState<number | null>(null);
   const [planFormError, setPlanFormError] = useState<string | null>(null);
@@ -99,6 +109,8 @@ export function WorkoutTab() {
       exerciseType: 'Strength' as 'Strength' | 'Cardio',
       targetSets: 3,
       restSeconds: 120,
+      cardioIncline: 7,
+      cardioDistanceKm: 2.5,
       notes: '',
     },
   ]);
@@ -117,7 +129,13 @@ export function WorkoutTab() {
         setActiveSession(null);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Błąd ładowania planów treningowych.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : isEn
+          ? 'Error loading workout plans.'
+          : 'Błąd ładowania planów treningowych.'
+      );
     } finally {
       setLoading(false);
     }
@@ -134,7 +152,13 @@ export function WorkoutTab() {
       setHistorySessions(hist);
       setWorkoutDates(new Set(dates));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Błąd ładowania historii treningów.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : isEn
+          ? 'Error loading workout history.'
+          : 'Błąd ładowania historii treningów.'
+      );
     } finally {
       setLoading(false);
     }
@@ -204,7 +228,7 @@ export function WorkoutTab() {
     setTemplates(copy);
 
     try {
-      await api.reorderWorkoutTemplates(copy.map((t) => t.id));
+      await api.reorderWorkoutTemplates(copy.map((tItem) => tItem.id));
     } catch {
       await loadPlansAndActive();
     }
@@ -226,6 +250,8 @@ export function WorkoutTab() {
         exerciseType: 'Strength',
         targetSets: 3,
         restSeconds: 120,
+        cardioIncline: 7,
+        cardioDistanceKm: 2.5,
         notes: '',
       },
     ]);
@@ -249,7 +275,9 @@ export function WorkoutTab() {
         muscleGroup: ex.muscleGroup || 'Klatka',
         exerciseType: ex.exerciseType || 'Strength',
         targetSets: Math.min(15, ex.targetSets),
-        restSeconds: ex.restSeconds,
+        restSeconds: ex.exerciseType === 'Cardio' ? 0 : Math.max(120, ex.restSeconds),
+        cardioIncline: 7,
+        cardioDistanceKm: 2.5,
         notes: ex.notes ?? '',
       }))
     );
@@ -260,34 +288,49 @@ export function WorkoutTab() {
     setPlanFormError(null);
 
     if (!planName.trim()) {
-      setPlanFormError('Brakuje nazwy planu treningowego — uzupełnij ją przed zapisem.');
+      setPlanFormError(isEn ? 'Enter a workout plan name.' : 'Podaj nazwę planu treningowego.');
       return;
     }
 
     if (planExercises.length === 0) {
-      setPlanFormError('Plan musi zawierać przynajmniej jedno ćwiczenie.');
+      setPlanFormError(
+        isEn
+          ? 'The plan must contain at least one exercise.'
+          : 'Plan musi zawierać przynajmniej jedno ćwiczenie.'
+      );
       return;
     }
 
     const emptyExerciseIndex = planExercises.findIndex((ex) => ex.exerciseName.trim() === '');
     if (emptyExerciseIndex !== -1) {
       setPlanFormError(
-        `Ćwiczenie #${emptyExerciseIndex + 1} nie ma wpisanej nazwy — uzupełnij ją lub usuń ten wiersz ikoną kosza.`
+        isEn
+          ? `Exercise #${emptyExerciseIndex + 1} has no name.`
+          : `Ćwiczenie #${emptyExerciseIndex + 1} nie ma wpisanej nazwy.`
       );
       return;
     }
 
     const payload = {
       name: planName.trim().slice(0, 40),
-      exercises: planExercises.map((ex, idx) => ({
-        exerciseName: ex.exerciseName.trim().slice(0, 40),
-        orderIndex: idx + 1,
-        targetSets: Math.min(Math.max(1, ex.targetSets), 15),
-        restSeconds: Math.min(Math.max(0, ex.restSeconds), 3600),
-        notes: ex.notes.trim().slice(0, 100) || undefined,
-        muscleGroup: ex.muscleGroup,
-        exerciseType: ex.exerciseType,
-      })),
+      exercises: planExercises.map((ex, idx) => {
+        const isCardio = ex.exerciseType === 'Cardio' || ex.muscleGroup === 'Cardio';
+        const autoCardioNote = isCardio
+          ? `${isEn ? 'Incline' : 'Nachylenie'}: ${ex.cardioIncline}% • ${
+              isEn ? 'Distance' : 'Dystans'
+            }: ${ex.cardioDistanceKm} km${ex.notes.trim() ? ` • ${ex.notes.trim()}` : ''}`
+          : ex.notes.trim();
+
+        return {
+          exerciseName: ex.exerciseName.trim().slice(0, 40),
+          orderIndex: idx + 1,
+          targetSets: isCardio ? 1 : Math.min(Math.max(1, ex.targetSets), 15),
+          restSeconds: isCardio ? 0 : Math.min(Math.max(120, ex.restSeconds), 3600),
+          notes: autoCardioNote.slice(0, 100) || undefined,
+          muscleGroup: ex.muscleGroup,
+          exerciseType: (isCardio ? 'Cardio' : 'Strength') as 'Cardio' | 'Strength',
+        };
+      }),
     };
 
     try {
@@ -300,7 +343,13 @@ export function WorkoutTab() {
       setEditingTemplateId(null);
       await loadPlansAndActive();
     } catch (err) {
-      setPlanFormError(err instanceof Error ? err.message : 'Nie udało się zapisać planu.');
+      setPlanFormError(
+        err instanceof Error
+          ? err.message
+          : isEn
+          ? 'Failed to save workout plan.'
+          : 'Nie udało się zapisać planu.'
+      );
     }
   };
 
@@ -312,7 +361,13 @@ export function WorkoutTab() {
       const session = await api.startWorkoutFromTemplate(templateId);
       setActiveSession(session);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Nie udało się rozpocząć treningu.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : isEn
+          ? 'Failed to start workout.'
+          : 'Nie udało się rozpocząć treningu.'
+      );
     }
   };
 
@@ -367,7 +422,13 @@ export function WorkoutTab() {
         startRestTimer(restSeconds, exerciseName);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Błąd zapisu serii.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : isEn
+          ? 'Error saving set.'
+          : 'Błąd zapisu serii.'
+      );
     }
   };
 
@@ -397,7 +458,13 @@ export function WorkoutTab() {
         exercises: updatedExercises,
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Nie udało się usunąć serii.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : isEn
+          ? 'Failed to delete set.'
+          : 'Nie udało się usunąć serii.'
+      );
     }
   };
 
@@ -410,7 +477,11 @@ export function WorkoutTab() {
     if (!currentSession) return;
     const existing = currentSession.exercises.find((e) => e.exerciseName === exerciseName);
     if (existing && existing.sets.length >= 15) {
-      setError('Osiągnięto maksymalny limit 15 serii dla jednego ćwiczenia.');
+      setError(
+        isEn
+          ? 'Reached the maximum limit of 15 sets per exercise.'
+          : 'Osiągnięto maksymalny limit 15 serii dla jednego ćwiczenia.'
+      );
       return;
     }
 
@@ -441,7 +512,13 @@ export function WorkoutTab() {
 
       updateCurrentSessionState({ ...currentSession, exercises: updatedExercises });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Nie udało się dodać serii.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : isEn
+          ? 'Failed to add set.'
+          : 'Nie udało się dodać serii.'
+      );
     }
   };
 
@@ -450,9 +527,10 @@ export function WorkoutTab() {
     const trimmed = newExerciseForm.exerciseName.trim().slice(0, 40);
     if (!trimmed) return;
 
+    const isCardio = newExerciseForm.exerciseType === 'Cardio';
     await handleAddSet(
       trimmed,
-      newExerciseForm.restSeconds,
+      isCardio ? 0 : Math.max(120, newExerciseForm.restSeconds),
       newExerciseForm.muscleGroup,
       newExerciseForm.exerciseType
     );
@@ -470,7 +548,13 @@ export function WorkoutTab() {
       );
       updateCurrentSessionState({ ...currentSession, exercises: updatedExercises });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Nie udało się usunąć ćwiczenia.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : isEn
+          ? 'Failed to remove exercise.'
+          : 'Nie udało się usunąć ćwiczenia.'
+      );
     }
   };
 
@@ -497,7 +581,13 @@ export function WorkoutTab() {
       setRestRemaining(0);
       await loadPlansAndActive();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Błąd kończenia treningu.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : isEn
+          ? 'Error finishing workout.'
+          : 'Błąd kończenia treningu.'
+      );
     }
   };
 
@@ -515,60 +605,34 @@ export function WorkoutTab() {
   const renderPlanFieldsForm = (submitLabel: string, onCancel?: () => void) => (
     <form onSubmit={handleSavePlan} className="space-y-3">
       {planFormError && (
-        <div className="bg-red-950/60 border border-red-800 text-red-200 text-xs rounded-xl p-3 flex items-center gap-2">
+        <div className="bg-red-950/60 border border-red-800 text-red-200 text-xs rounded-xl p-2.5 flex items-center gap-2">
           <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
           <span>{planFormError}</span>
         </div>
       )}
 
-      <div>
-        <div className="flex items-center justify-between mb-1">
-          <label className="text-[11px] text-zinc-400">Nazwa planu treningowego</label>
-          <span className="text-[10px] text-zinc-500">{planName.length}/40</span>
-        </div>
-        <input
-          type="text"
-          maxLength={40}
-          value={planName}
-          onChange={(e) => {
-            setPlanName(e.target.value);
-            if (planFormError) setPlanFormError(null);
-          }}
-          placeholder="np. Pull / Push / Legs"
-          className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm text-white"
-        />
-      </div>
+      <input
+        type="text"
+        maxLength={40}
+        value={planName}
+        onChange={(e) => {
+          setPlanName(e.target.value);
+          if (planFormError) setPlanFormError(null);
+        }}
+        placeholder={t.planNamePlaceholder}
+        className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500"
+      />
 
-      <div className="space-y-2.5">
-        {planExercises.map((ex, idx) => (
-          <div
-            key={idx}
-            className="bg-zinc-950/90 border border-zinc-800 rounded-xl p-3 space-y-2"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-bold text-amber-400">
-                Ćwiczenie #{idx + 1}
-              </span>
-              {planExercises.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPlanExercises(planExercises.filter((_, i) => i !== idx));
-                    if (planFormError) setPlanFormError(null);
-                  }}
-                  className="text-zinc-500 hover:text-red-400 p-1"
-                  title="Usuń to ćwiczenie"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
+      <div className="space-y-2">
+        {planExercises.map((ex, idx) => {
+          const isCardio = ex.exerciseType === 'Cardio' || ex.muscleGroup === 'Cardio';
 
-            <div className="grid grid-cols-12 gap-2">
-              <div className="col-span-7">
-                <label className="block text-[10px] text-zinc-500 mb-0.5">
-                  Nazwa ćwiczenia
-                </label>
+          return (
+            <div
+              key={idx}
+              className="bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 space-y-2"
+            >
+              <div className="flex items-center gap-1.5">
                 <input
                   type="text"
                   maxLength={40}
@@ -579,94 +643,178 @@ export function WorkoutTab() {
                     setPlanExercises(copy);
                     if (planFormError) setPlanFormError(null);
                   }}
-                  placeholder="np. Wyciskanie na maszynie"
-                  className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                  placeholder={t.exerciseNamePlaceholder}
+                  className="flex-1 min-w-0 bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-500"
                 />
+                {planExercises.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPlanExercises(planExercises.filter((_, i) => i !== idx));
+                      if (planFormError) setPlanFormError(null);
+                    }}
+                    className="text-zinc-500 hover:text-red-400 p-1 shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
-              <div className="col-span-5">
-                <label className="block text-[10px] text-zinc-500 mb-0.5">
-                  Partia / Kategoria
-                </label>
-                <select
-                  value={ex.muscleGroup}
-                  onChange={(e) => {
-                    const copy = [...planExercises];
-                    const val = e.target.value;
-                    copy[idx].muscleGroup = val;
-                    copy[idx].exerciseType = val === 'Cardio' ? 'Cardio' : 'Strength';
-                    if (val === 'Cardio') {
-                      copy[idx].targetSets = 1;
-                      copy[idx].restSeconds = 0;
-                    }
-                    setPlanExercises(copy);
-                  }}
-                  className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2 py-1.5 text-xs text-white"
-                >
-                  {MUSCLE_GROUPS.map((mg) => (
-                    <option key={mg} value={mg}>
-                      {mg}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
 
-            <div className="grid grid-cols-12 gap-2">
-              <div className="col-span-4">
-                <label className="block text-[10px] text-zinc-500 mb-0.5">
-                  {ex.exerciseType === 'Cardio' ? 'Odcinki (max 15)' : 'Ilość serii (max 15)'}
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  max={15}
-                  value={ex.targetSets}
-                  onChange={(e) => {
-                    const copy = [...planExercises];
-                    copy[idx].targetSets = Math.min(15, Math.max(1, Number(e.target.value)));
-                    setPlanExercises(copy);
-                  }}
-                  className="no-spinner w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2 py-1.5 text-xs text-center text-white"
-                />
-              </div>
-              <div className="col-span-4">
-                <label className="block text-[10px] text-zinc-500 mb-0.5">
-                  Przerwa (sek.)
-                </label>
-                <input
-                  type="number"
-                  step={15}
-                  min={0}
-                  max={3600}
-                  value={ex.restSeconds}
-                  onChange={(e) => {
-                    const copy = [...planExercises];
-                    copy[idx].restSeconds = Math.min(3600, Math.max(0, Number(e.target.value)));
-                    setPlanExercises(copy);
-                  }}
-                  className="no-spinner w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2 py-1.5 text-xs text-center text-white"
-                />
-              </div>
-              <div className="col-span-4">
-                <label className="block text-[10px] text-zinc-500 mb-0.5">
-                  Notatka (opc.)
-                </label>
-                <input
-                  type="text"
-                  maxLength={100}
-                  value={ex.notes}
-                  onChange={(e) => {
-                    const copy = [...planExercises];
-                    copy[idx].notes = e.target.value;
-                    setPlanExercises(copy);
-                  }}
-                  placeholder="np. 8-10 powt."
-                  className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2 py-1.5 text-xs text-white"
-                />
-              </div>
+              {isCardio ? (
+                <div className="grid grid-cols-12 gap-1.5 items-center">
+                  <div className="col-span-5">
+                    <select
+                      value={ex.muscleGroup}
+                      onChange={(e) => {
+                        const copy = [...planExercises];
+                        const val = e.target.value;
+                        copy[idx].muscleGroup = val;
+                        copy[idx].exerciseType = val === 'Cardio' ? 'Cardio' : 'Strength';
+                        if (val !== 'Cardio' && copy[idx].restSeconds < 120) {
+                          copy[idx].restSeconds = 120;
+                        }
+                        setPlanExercises(copy);
+                      }}
+                      className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2 py-1.5 text-xs text-white"
+                    >
+                      {MUSCLE_GROUPS.map((mg) => (
+                        <option key={mg} value={mg}>
+                          {translateMuscleGroup(mg)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="col-span-3 relative">
+                    <input
+                      type="number"
+                      step="0.5"
+                      min={0}
+                      max={30}
+                      value={ex.cardioIncline}
+                      onChange={(e) => {
+                        const copy = [...planExercises];
+                        copy[idx].cardioIncline = Math.min(30, Math.max(0, Number(e.target.value)));
+                        setPlanExercises(copy);
+                      }}
+                      className="no-spinner w-full bg-zinc-900 border border-zinc-800 rounded-lg pl-2 pr-6 py-1.5 text-xs text-center text-white"
+                    />
+                    <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-zinc-500">
+                      %
+                    </span>
+                  </div>
+
+                  <div className="col-span-4 relative">
+                    <input
+                      type="number"
+                      step="0.1"
+                      min={0}
+                      max={100}
+                      value={ex.cardioDistanceKm}
+                      onChange={(e) => {
+                        const copy = [...planExercises];
+                        copy[idx].cardioDistanceKm = Math.min(
+                          100,
+                          Math.max(0, Number(e.target.value))
+                        );
+                        setPlanExercises(copy);
+                      }}
+                      className="no-spinner w-full bg-zinc-900 border border-zinc-800 rounded-lg pl-2 pr-7 py-1.5 text-xs text-center text-white"
+                    />
+                    <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-zinc-500">
+                      km
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-12 gap-1.5 items-center">
+                  <div className="col-span-5">
+                    <select
+                      value={ex.muscleGroup}
+                      onChange={(e) => {
+                        const copy = [...planExercises];
+                        const val = e.target.value;
+                        copy[idx].muscleGroup = val;
+                        copy[idx].exerciseType = val === 'Cardio' ? 'Cardio' : 'Strength';
+                        if (val === 'Cardio') {
+                          copy[idx].targetSets = 1;
+                          copy[idx].restSeconds = 0;
+                        } else if (copy[idx].restSeconds < 120) {
+                          copy[idx].restSeconds = 120;
+                        }
+                        setPlanExercises(copy);
+                      }}
+                      className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2 py-1.5 text-xs text-white"
+                    >
+                      {MUSCLE_GROUPS.map((mg) => (
+                        <option key={mg} value={mg}>
+                          {translateMuscleGroup(mg)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="col-span-3 relative">
+                    <input
+                      type="number"
+                      min={1}
+                      max={15}
+                      value={ex.targetSets}
+                      onChange={(e) => {
+                        const copy = [...planExercises];
+                        copy[idx].targetSets = Math.min(15, Math.max(1, Number(e.target.value)));
+                        setPlanExercises(copy);
+                      }}
+                      className="no-spinner w-full bg-zinc-900 border border-zinc-800 rounded-lg pl-2 pr-8 py-1.5 text-xs text-center text-white"
+                    />
+                    <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-zinc-500">
+                      {isEn ? 'sets' : 'ser.'}
+                    </span>
+                  </div>
+
+                  <div className="col-span-4 relative">
+                    <input
+                      type="number"
+                      step={15}
+                      min={120}
+                      max={3600}
+                      value={ex.restSeconds}
+                      onBlur={() => {
+                        if (ex.restSeconds < 120) {
+                          const copy = [...planExercises];
+                          copy[idx].restSeconds = 120;
+                          setPlanExercises(copy);
+                        }
+                      }}
+                      onChange={(e) => {
+                        const copy = [...planExercises];
+                        copy[idx].restSeconds = Math.min(3600, Math.max(0, Number(e.target.value)));
+                        setPlanExercises(copy);
+                      }}
+                      className="no-spinner w-full bg-zinc-900 border border-zinc-800 rounded-lg pl-2 pr-8 py-1.5 text-xs text-center text-white"
+                    />
+                    <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-zinc-500">
+                      {isEn ? 'sec' : 'sek.'}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              <input
+                type="text"
+                maxLength={100}
+                value={ex.notes}
+                onChange={(e) => {
+                  const copy = [...planExercises];
+                  copy[idx].notes = e.target.value;
+                  setPlanExercises(copy);
+                }}
+                placeholder={t.optionalNotePlaceholder}
+                className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-[11px] text-zinc-300 placeholder:text-zinc-500 focus:outline-none focus:border-sky-500"
+              />
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       <div className="flex items-center justify-between pt-1">
@@ -681,13 +829,15 @@ export function WorkoutTab() {
                 exerciseType: 'Strength',
                 targetSets: 3,
                 restSeconds: 120,
+                cardioIncline: 7,
+                cardioDistanceKm: 2.5,
                 notes: '',
               },
             ])
           }
-          className="text-xs text-amber-400 hover:underline font-medium"
+          className="text-xs text-sky-400 hover:underline font-semibold"
         >
-          + Kolejne ćwiczenie
+          {t.addExerciseBtn}
         </button>
 
         <div className="flex gap-2">
@@ -695,14 +845,14 @@ export function WorkoutTab() {
             <button
               type="button"
               onClick={onCancel}
-              className="px-3 py-2 text-xs text-zinc-400 hover:text-white"
+              className="px-2.5 py-1.5 text-xs text-zinc-400 hover:text-white"
             >
-              Anuluj
+              {t.cancel}
             </button>
           )}
           <button
             type="submit"
-            className="bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-xs px-4 py-2 rounded-xl"
+            className="bg-sky-500 hover:bg-sky-400 text-zinc-950 font-bold text-xs px-4 py-1.5 rounded-xl"
           >
             {submitLabel}
           </button>
@@ -711,7 +861,7 @@ export function WorkoutTab() {
     </form>
   );
 
-  // --- WIDOK AKTYWNEGO TRENINGU LUB EDYCJI UKOŃCZONEGO TRENINGU ---
+  // --- WIDOK AKTYWNEGO TRENINGU LUB EDYCJI ---
   if (currentSession) {
     return (
       <div className="space-y-4 pb-28">
@@ -722,21 +872,23 @@ export function WorkoutTab() {
                 {currentSession.name}
               </h2>
               {isHistoryEditMode && (
-                <span className="text-[10px] font-bold uppercase bg-amber-500/20 text-amber-400 px-2 py-0.5 rounded-md shrink-0">
-                  Edycja
+                <span className="text-[10px] font-bold uppercase bg-sky-500/20 text-sky-400 px-2 py-0.5 rounded-md shrink-0">
+                  Edit
                 </span>
               )}
             </div>
             <div className="flex items-center gap-2.5 text-xs text-zinc-400 mt-0.5">
               {isHistoryEditMode ? (
                 <span>
-                  Data: {new Date(currentSession.startedAt).toLocaleDateString('pl-PL')}
+                  {new Date(currentSession.startedAt).toLocaleDateString(
+                    isEn ? 'en-CA' : 'pl-PL'
+                  )}
                 </span>
               ) : (
-                <span>Czas: {formatTime(elapsedWorkoutSeconds)}</span>
+                <span>{formatTime(elapsedWorkoutSeconds)}</span>
               )}
               <span>•</span>
-              <span>Tonaż: {currentSession.totalVolumeKg} kg</span>
+              <span>{currentSession.totalVolumeKg} kg</span>
             </div>
           </div>
 
@@ -748,16 +900,16 @@ export function WorkoutTab() {
                   setEditingSetsExercises({});
                   await loadHistoryData();
                 }}
-                className="bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold text-xs px-3.5 py-2 rounded-xl transition"
+                className="bg-sky-500 hover:bg-sky-400 text-zinc-950 font-bold text-xs px-3.5 py-2 rounded-xl transition"
               >
-                Zakończ edycję
+                {t.finishEditBtn}
               </button>
             ) : (
               <button
                 onClick={handleFinishClick}
-                className="bg-amber-400 hover:bg-amber-300 text-zinc-950 font-bold text-xs sm:text-sm px-3.5 py-2 rounded-xl shadow-lg shadow-amber-500/10 transition"
+                className="bg-sky-500 hover:bg-sky-400 text-zinc-950 font-bold text-xs sm:text-sm px-3.5 py-2 rounded-xl shadow-lg shadow-sky-500/10 transition"
               >
-                Zakończ trening
+                {t.finishWorkoutBtn}
               </button>
             )}
           </div>
@@ -765,20 +917,14 @@ export function WorkoutTab() {
 
         {!isHistoryEditMode && unfinishedWarningCount !== null && (
           <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-zinc-900 border border-amber-500/60 rounded-2xl p-5 max-w-sm w-full shadow-2xl space-y-4">
+            <div className="bg-zinc-900 border border-sky-500/60 rounded-2xl p-5 max-w-sm w-full shadow-2xl space-y-4">
               <div className="flex items-start gap-3">
-                <AlertTriangle className="w-6 h-6 text-amber-400 shrink-0 mt-0.5" />
+                <AlertTriangle className="w-6 h-6 text-sky-400 shrink-0 mt-0.5" />
                 <div className="text-xs text-zinc-200 space-y-1.5">
                   <p className="font-bold text-sm text-white">
-                    Masz jeszcze {unfinishedWarningCount}{' '}
-                    {unfinishedWarningCount === 1
-                      ? 'nieodhaczoną serię'
-                      : 'nieodhaczonych serii'}
-                    ?
-                  </p>
-                  <p className="text-zinc-400">
-                    Nieodhaczone serie nie zostaną wliczone do tonażu ani historii postępu. Czy
-                    na pewno chcesz zakończyć trening teraz?
+                    {isEn
+                      ? `${unfinishedWarningCount} uncompleted sets`
+                      : `Nieukończone serie: ${unfinishedWarningCount}`}
                   </p>
                 </div>
               </div>
@@ -788,14 +934,14 @@ export function WorkoutTab() {
                   onClick={() => setUnfinishedWarningCount(null)}
                   className="px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold rounded-xl"
                 >
-                  Wróć
+                  {t.cancel}
                 </button>
                 <button
                   type="button"
                   onClick={confirmFinishWorkout}
-                  className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-bold rounded-xl"
+                  className="px-4 py-2 bg-sky-500 hover:bg-sky-400 text-zinc-950 text-xs font-bold rounded-xl"
                 >
-                  Tak, zakończ
+                  {t.finishWorkoutBtn}
                 </button>
               </div>
             </div>
@@ -812,8 +958,9 @@ export function WorkoutTab() {
           const isCardio =
             exercise.exerciseType === 'Cardio' || exercise.muscleGroup === 'Cardio';
           const isEditingSets = !!editingSetsExercises[exercise.exerciseName];
+          const trimmedNote = exercise.notes?.trim() ?? '';
           const hasRestOrNotes =
-            (!isHistoryEditMode && exercise.restSeconds > 0) || Boolean(exercise.notes);
+            (!isHistoryEditMode && exercise.restSeconds > 0) || Boolean(trimmedNote);
           const reachedMaxSets = exercise.sets.length >= 15;
 
           return (
@@ -824,25 +971,25 @@ export function WorkoutTab() {
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <h3 className="font-bold text-amber-400 text-base break-words [overflow-wrap:anywhere]">
+                    <h3 className="font-bold text-sky-400 text-base break-words [overflow-wrap:anywhere]">
                       {exercise.exerciseName}
                     </h3>
                     <span className="text-[11px] font-semibold bg-zinc-800 text-zinc-300 px-2 py-0.5 rounded-md shrink-0">
-                      {exercise.muscleGroup}
+                      {translateMuscleGroup(exercise.muscleGroup)}
                     </span>
                   </div>
 
                   {hasRestOrNotes && (
                     <div className="flex items-center gap-2 mt-1.5 flex-wrap">
                       {!isHistoryEditMode && exercise.restSeconds > 0 && (
-                        <span className="inline-flex items-center gap-1 text-xs bg-amber-500/15 text-amber-400 px-2 py-0.5 rounded-md font-medium shrink-0">
+                        <span className="inline-flex items-center gap-1 text-xs bg-sky-500/15 text-sky-400 px-2 py-0.5 rounded-md font-medium shrink-0">
                           <Timer className="w-3 h-3" />
                           {Math.round(exercise.restSeconds / 60)} min ({exercise.restSeconds}s)
                         </span>
                       )}
-                      {exercise.notes && (
-                        <span className="text-xs text-zinc-300 bg-zinc-950/90 border border-zinc-800 px-2 py-0.5 rounded-md break-words [overflow-wrap:anywhere]">
-                          {exercise.notes}
+                      {trimmedNote && (
+                        <span className="text-xs text-zinc-300 bg-zinc-950 border border-zinc-800 px-2 py-0.5 rounded-md break-words [overflow-wrap:anywhere]">
+                          {trimmedNote}
                         </span>
                       )}
                     </div>
@@ -859,11 +1006,11 @@ export function WorkoutTab() {
                   }
                   className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0 transition ${
                     isEditingSets
-                      ? 'bg-amber-500 text-zinc-950'
+                      ? 'bg-sky-500 text-zinc-950'
                       : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-300'
                   }`}
                 >
-                  {isEditingSets ? 'Gotowe' : 'Edytuj serie'}
+                  {isEditingSets ? t.doneBtn : t.editSetsBtn}
                 </button>
               </div>
 
@@ -875,28 +1022,45 @@ export function WorkoutTab() {
                     className="inline-flex items-center gap-1 text-[11px] text-red-400 hover:underline"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
-                    Usuń całe ćwiczenie z treningu
+                    {t.deletePlan}
                   </button>
                 </div>
               )}
 
-              <div className="grid grid-cols-12 gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-500 px-1 pt-1">
-                <div className="col-span-1" />
-                <div className="col-span-4 text-center">Poprzednio</div>
-                <div className="col-span-2 text-center">
-                  {isCardio ? 'Czas (m)' : 'Powt.'}
+              {isCardio ? (
+                <div className="grid grid-cols-12 gap-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500 px-1 pt-1 whitespace-nowrap">
+                  <div className="col-span-1" />
+                  <div className="col-span-3 text-center">
+                    {isEn ? 'Time (m)' : 'Czas (m)'}
+                  </div>
+                  <div className="col-span-3 text-center">
+                    {isEn ? 'Incl. %' : 'Nachyl. %'}
+                  </div>
+                  <div className="col-span-3 text-center">
+                    {isEn ? 'Dist. (km)' : 'Dyst. (km)'}
+                  </div>
+                  <div className="col-span-2" />
                 </div>
-                <div className="col-span-3 text-center">
-                  {isCardio ? 'Nachyl. %' : 'Ciężar (kg)'}
+              ) : (
+                <div className="grid grid-cols-12 gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-500 px-1 pt-1 whitespace-nowrap">
+                  <div className="col-span-1" />
+                  <div className="col-span-4 text-center">{t.prevCol}</div>
+                  <div className="col-span-2 text-center">{t.repsCol}</div>
+                  <div className="col-span-3 text-center">{t.weightCol}</div>
+                  <div className="col-span-2" />
                 </div>
-                <div className="col-span-2" />
-              </div>
+              )}
 
               <div className="space-y-1.5">
                 {exercise.sets.map((set) => (
                   <SetRow
                     key={set.id}
                     set={set}
+                    isCardio={isCardio}
+                    distanceValue={cardioDistances[set.id] ?? ''}
+                    onChangeDistance={(val) =>
+                      setCardioDistances((prev) => ({ ...prev, [set.id]: val }))
+                    }
                     isEditing={isEditingSets}
                     isHistoryEdit={isHistoryEditMode}
                     onToggle={(w, r) =>
@@ -926,7 +1090,7 @@ export function WorkoutTab() {
                 className="w-full py-2 bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 border border-zinc-800 rounded-xl text-xs font-semibold text-zinc-300 flex items-center justify-center gap-1.5 transition"
               >
                 <Plus className="w-3.5 h-3.5" />
-                {reachedMaxSets ? 'Osiągnięto limit 15 serii' : 'Dodaj serię'}
+                {t.addSetBtn}
               </button>
             </div>
           );
@@ -935,9 +1099,9 @@ export function WorkoutTab() {
         {showAddExerciseForm ? (
           <form
             onSubmit={handleAddNewExerciseToSession}
-            className="bg-zinc-900 border border-amber-500/40 rounded-2xl p-4 space-y-3"
+            className="bg-zinc-900 border border-sky-500/40 rounded-2xl p-4 space-y-3"
           >
-            <h3 className="text-xs font-bold text-amber-400">Dodaj ćwiczenie do treningu</h3>
+            <h3 className="text-xs font-bold text-sky-400">{t.addExerciseDuringBtn}</h3>
             <div className="grid grid-cols-12 gap-2">
               <input
                 type="text"
@@ -946,7 +1110,7 @@ export function WorkoutTab() {
                 onChange={(e) =>
                   setNewExerciseForm({ ...newExerciseForm, exerciseName: e.target.value })
                 }
-                placeholder="Nazwa ćwiczenia"
+                placeholder={t.exerciseNamePlaceholder}
                 className="col-span-7 bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white"
               />
               <select
@@ -957,13 +1121,14 @@ export function WorkoutTab() {
                     ...newExerciseForm,
                     muscleGroup: val,
                     exerciseType: val === 'Cardio' ? 'Cardio' : 'Strength',
+                    restSeconds: val === 'Cardio' ? 0 : 120,
                   });
                 }}
                 className="col-span-5 bg-zinc-950 border border-zinc-800 rounded-xl px-2 py-2 text-xs text-white"
               >
                 {MUSCLE_GROUPS.map((mg) => (
                   <option key={mg} value={mg}>
-                    {mg}
+                    {translateMuscleGroup(mg)}
                   </option>
                 ))}
               </select>
@@ -974,13 +1139,13 @@ export function WorkoutTab() {
                 onClick={() => setShowAddExerciseForm(false)}
                 className="text-xs text-zinc-400 hover:text-white px-3 py-1.5"
               >
-                Anuluj
+                {t.cancel}
               </button>
               <button
                 type="submit"
-                className="bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs px-4 py-1.5 rounded-xl"
+                className="bg-sky-500 hover:bg-sky-400 text-zinc-950 font-bold text-xs px-4 py-1.5 rounded-xl"
               >
-                Dodaj ćwiczenie
+                {t.addExerciseDuringBtn}
               </button>
             </div>
           </form>
@@ -988,26 +1153,24 @@ export function WorkoutTab() {
           <button
             type="button"
             onClick={() => setShowAddExerciseForm(true)}
-            className="w-full py-3 bg-zinc-900 hover:bg-zinc-800 border border-dashed border-zinc-700 rounded-2xl text-xs font-bold text-amber-400 flex items-center justify-center gap-1.5"
+            className="w-full py-3 bg-zinc-900 hover:bg-zinc-800 border border-dashed border-sky-500/40 rounded-2xl text-xs font-bold text-sky-400 flex items-center justify-center gap-1.5"
           >
             <Plus className="w-4 h-4" />
-            Dodaj ćwiczenie
+            {t.addExerciseDuringBtn}
           </button>
         )}
 
         {!isHistoryEditMode && restRemaining > 0 && (
-          <div className="fixed bottom-20 left-4 right-4 max-w-xl mx-auto z-30 bg-zinc-900 border border-amber-500/50 shadow-2xl rounded-2xl p-3.5 flex items-center justify-between gap-3">
+          <div className="fixed bottom-20 left-4 right-4 max-w-xl mx-auto z-30 bg-zinc-900 border border-sky-500/50 shadow-2xl rounded-2xl p-3.5 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center font-mono font-bold text-sm shrink-0">
+              <div className="w-10 h-10 rounded-xl bg-sky-500/20 text-sky-400 flex items-center justify-center font-mono font-bold text-sm shrink-0">
                 {formatTime(restRemaining)}
               </div>
               <div className="min-w-0">
-                <p className="text-xs font-semibold text-white truncate">
-                  Przerwa • {restExerciseName}
-                </p>
+                <p className="text-xs font-semibold text-white truncate">{restExerciseName}</p>
                 <div className="w-32 h-1.5 bg-zinc-800 rounded-full overflow-hidden mt-1">
                   <div
-                    className="h-full bg-amber-400 transition-all duration-1000"
+                    className="h-full bg-sky-400 transition-all duration-1000"
                     style={{
                       width: `${restTotal > 0 ? (restRemaining / restTotal) * 100 : 0}%`,
                     }}
@@ -1026,7 +1189,7 @@ export function WorkoutTab() {
               <button
                 onClick={() => {
                   setRestRemaining((r) => r + 15);
-                  setRestTotal((t) => t + 15);
+                  setRestTotal((tVal) => tVal + 15);
                 }}
                 className="px-2.5 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold rounded-lg text-zinc-200"
               >
@@ -1045,457 +1208,433 @@ export function WorkoutTab() {
     );
   }
 
-  // --- PODWIDOK: HISTORIA TRENINGÓW ---
-  if (subView === 'history') {
-    return (
-      <div className="space-y-4">
-        <div className="flex items-center justify-between gap-2">
+  // --- WIDOK PLANÓW I HISTORII ---
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-lg font-bold text-white flex items-center gap-2">
+          {subView === 'history' ? (
+            <>
+              <History className="w-5 h-5 text-sky-400" />
+              {t.workoutHistoryTitle}
+            </>
+          ) : (
+            <>
+              <Dumbbell className="w-5 h-5 text-sky-400" />
+              {t.workoutPlansTitle}
+            </>
+          )}
+        </h2>
+
+        {subView === 'plans' && templates.length > 0 && (
           <button
+            type="button"
+            onClick={() => setManagePlansMode(!managePlansMode)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
+              managePlansMode
+                ? 'bg-sky-500 text-zinc-950'
+                : 'bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 text-sky-400" />
+            <span>{managePlansMode ? t.doneBtn : t.orderBtn}</span>
+          </button>
+        )}
+      </div>
+
+      <div className="grid grid-cols-2 gap-2.5">
+        {subView === 'history' ? (
+          <button
+            type="button"
             onClick={() => {
               setSubView('plans');
               setSelectedHistoryDate(null);
             }}
-            className="inline-flex items-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 font-semibold text-xs px-3 py-2 rounded-xl"
+            className="flex items-center justify-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 font-semibold text-xs py-2.5 rounded-xl transition"
           >
-            <ArrowLeft className="w-4 h-4 text-amber-400" />
-            Plany treningowe
+            <ArrowLeft className="w-4 h-4 text-sky-400" />
+            {t.workoutPlansTitle}
           </button>
-
-          <h2 className="text-base font-bold text-white flex items-center gap-1.5">
-            <History className="w-4 h-4 text-amber-400" />
-            Historia treningów
-          </h2>
-        </div>
-
-        {confirmDeleteSession && (
-          <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-zinc-900 border border-red-600/60 rounded-2xl p-5 max-w-sm w-full shadow-2xl space-y-4">
-              <div className="flex items-start gap-3">
-                <AlertTriangle className="w-6 h-6 text-red-400 shrink-0 mt-0.5" />
-                <div className="text-xs text-zinc-200 space-y-1.5">
-                  <p className="font-bold text-sm text-white break-words">
-                    Usunąć trening „{confirmDeleteSession.name}” z dnia{' '}
-                    {new Date(confirmDeleteSession.startedAt).toLocaleDateString('pl-PL')}?
-                  </p>
-                  <p className="text-zinc-400">
-                    Wszystkie zapisane w nim serie i tonaż zostaną trwale usunięte.
-                  </p>
-                </div>
-              </div>
-              <div className="flex justify-end gap-2">
-                <button
-                  onClick={() => setConfirmDeleteSession(null)}
-                  className="px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold rounded-xl"
-                >
-                  Anuluj
-                </button>
-                <button
-                  onClick={async () => {
-                    await api.deleteWorkoutSession(confirmDeleteSession.id);
-                    setConfirmDeleteSession(null);
-                    await loadHistoryData();
-                  }}
-                  className="px-4 py-2 bg-red-600 hover:bg-red-500 text-white text-xs font-bold rounded-xl"
-                >
-                  Tak, usuń
-                </button>
-              </div>
-            </div>
-          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setSubView('history')}
+            className="flex items-center justify-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 font-semibold text-xs py-2.5 rounded-xl transition"
+          >
+            <History className="w-4 h-4 text-sky-400" />
+            {t.historyBtn}
+          </button>
         )}
 
-        <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4">
-          <UnifiedCalendar
-            year={histYear}
-            month={histMonth}
-            onChangeYear={(yr) => {
-              setHistYear(yr);
-              setSelectedHistoryDate(null);
-            }}
-            onChangeMonth={(m) => {
-              setHistMonth(m);
-              setSelectedHistoryDate(null);
-            }}
-            selectedDate={selectedHistoryDate}
-            onSelectDate={(iso) =>
-              setSelectedHistoryDate(selectedHistoryDate === iso ? null : iso)
-            }
-            getDayVariant={(iso) => (workoutDates.has(iso) ? 'trained' : 'empty')}
-            legend={[
-              { label: 'Dzisiaj', className: 'ring-1 ring-amber-400' },
-              {
-                label: 'Wykonany trening',
-                className: 'bg-emerald-500/40 border border-emerald-500',
-              },
-            ]}
-          />
-        </div>
-
-        {/* Lista wykonanych treningów */}
-        {loading ? (
-          <div className="text-center py-8 text-zinc-500 text-sm">Ładowanie historii...</div>
-        ) : filteredHistorySessions.length === 0 ? (
-          <div className="bg-zinc-900/50 border border-dashed border-zinc-800 rounded-2xl p-6 text-center text-sm text-zinc-500">
-            Brak zapisanych treningów w tym dniu.
-          </div>
+        {subView === 'plans' ? (
+          <button
+            type="button"
+            onClick={openNewPlanForm}
+            className="flex items-center justify-center gap-1.5 bg-sky-500 hover:bg-sky-400 text-zinc-950 font-bold text-xs py-2.5 rounded-xl transition"
+          >
+            <Plus className="w-4 h-4" />
+            {t.newPlanBtn}
+          </button>
         ) : (
-          <div className="space-y-3">
-            {filteredHistorySessions.map((session) => {
-              const isExpanded =
-                expandedHistoryId === session.id || selectedHistoryDate !== null;
-              const durationMins =
-                session.finishedAt && session.startedAt
-                  ? Math.max(
-                      1,
-                      Math.round(
-                        (parseUtcTimestamp(session.finishedAt) -
-                          parseUtcTimestamp(session.startedAt)) /
-                          60000
-                      )
-                    )
-                  : null;
+          <div />
+        )}
+      </div>
 
-              return (
-                <div
-                  key={session.id}
-                  className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3 overflow-hidden"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div
-                      onClick={() => setExpandedHistoryId(isExpanded ? null : session.id)}
-                      className="cursor-pointer flex-1 min-w-0"
-                    >
-                      <div className="flex items-center gap-1.5">
-                        <p className="text-base font-bold text-white truncate">{session.name}</p>
-                        {isExpanded ? (
-                          <ChevronUp className="w-4 h-4 text-zinc-400 shrink-0" />
-                        ) : (
-                          <ChevronDown className="w-4 h-4 text-zinc-400 shrink-0" />
-                        )}
+      {subView === 'history' ? (
+        <>
+          {confirmDeleteSession && (
+            <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="bg-zinc-900 border border-red-600/60 rounded-2xl p-5 max-w-sm w-full shadow-2xl space-y-4">
+                <p className="font-bold text-sm text-white break-words">
+                  {confirmDeleteSession.name}
+                </p>
+                <div className="flex justify-end gap-2">
+                  <button
+                    onClick={() => setConfirmDeleteSession(null)}
+                    className="px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold rounded-xl"
+                  >
+                    {t.cancel}
+                  </button>
+                  <button
+                    onClick={async () => {
+                      await api.deleteWorkoutSession(confirmDeleteSession.id);
+                      setConfirmDeleteSession(null);
+                      await loadHistoryData();
+                    }}
+                    className="px-4 py-2 bg-red-600 hover:bg-red-500 text-white text-xs font-bold rounded-xl"
+                  >
+                    OK
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4">
+            <UnifiedCalendar
+              year={histYear}
+              month={histMonth}
+              onChangeYear={(yr) => {
+                setHistYear(yr);
+                setSelectedHistoryDate(null);
+              }}
+              onChangeMonth={(m) => {
+                setHistMonth(m);
+                setSelectedHistoryDate(null);
+              }}
+              selectedDate={selectedHistoryDate}
+              onSelectDate={(iso) =>
+                setSelectedHistoryDate(selectedHistoryDate === iso ? null : iso)
+              }
+              getDayVariant={(iso) => (workoutDates.has(iso) ? 'trained' : 'empty')}
+              legend={[
+                { label: t.today, className: 'ring-1 ring-sky-400' },
+                {
+                  label: t.navWorkout,
+                  className: 'bg-emerald-500/40 border border-emerald-500',
+                },
+              ]}
+            />
+          </div>
+
+          {loading ? (
+            <div className="text-center py-8 text-zinc-500 text-sm">...</div>
+          ) : filteredHistorySessions.length === 0 ? (
+            <div className="bg-zinc-900/50 border border-dashed border-zinc-800 rounded-2xl p-6 text-center text-sm text-zinc-500">
+              —
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {filteredHistorySessions.map((session) => {
+                const isExpanded =
+                  expandedHistoryId === session.id || selectedHistoryDate !== null;
+                const durationMins =
+                  session.finishedAt && session.startedAt
+                    ? Math.max(
+                        1,
+                        Math.round(
+                          (parseUtcTimestamp(session.finishedAt) -
+                            parseUtcTimestamp(session.startedAt)) /
+                            60000
+                        )
+                      )
+                    : null;
+
+                return (
+                  <div
+                    key={session.id}
+                    className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3 overflow-hidden"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div
+                        onClick={() => setExpandedHistoryId(isExpanded ? null : session.id)}
+                        className="cursor-pointer flex-1 min-w-0"
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <p className="text-base font-bold text-white truncate">
+                            {session.name}
+                          </p>
+                          {isExpanded ? (
+                            <ChevronUp className="w-4 h-4 text-zinc-400 shrink-0" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4 text-zinc-400 shrink-0" />
+                          )}
+                        </div>
+                        <p className="text-xs text-zinc-400 mt-0.5">
+                          {new Date(session.startedAt).toLocaleDateString(
+                            isEn ? 'en-CA' : 'pl-PL'
+                          )}
+                          {durationMins !== null ? ` • ${durationMins} min` : ''}
+                        </p>
                       </div>
-                      <p className="text-xs text-zinc-400 mt-0.5">
-                        {new Date(session.startedAt).toLocaleDateString('pl-PL')}
-                        {durationMins !== null ? ` • Czas: ${durationMins} min` : ''}
-                      </p>
+
+                      <span className="text-xs font-bold text-sky-400 bg-sky-500/15 px-2.5 py-1 rounded-lg shrink-0">
+                        {session.totalVolumeKg} kg
+                      </span>
                     </div>
 
-                    <span className="text-xs font-bold text-amber-400 bg-amber-500/15 px-2.5 py-1 rounded-lg shrink-0">
-                      {session.totalVolumeKg} kg tonażu
-                    </span>
-                  </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingSetsExercises({});
+                          setEditingHistorySession(session);
+                        }}
+                        className="flex items-center justify-center gap-1.5 bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 font-semibold text-xs py-2 rounded-xl"
+                      >
+                        <Pencil className="w-3.5 h-3.5 text-sky-400" />
+                        {t.editPlan}
+                      </button>
 
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingSetsExercises({});
-                        setEditingHistorySession(session);
-                      }}
-                      className="flex items-center justify-center gap-1.5 bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 font-semibold text-xs py-2 rounded-xl"
-                    >
-                      <Pencil className="w-3.5 h-3.5 text-amber-400" />
-                      Edytuj trening
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteSession(session)}
+                        className="flex items-center justify-center gap-1.5 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-400 font-semibold text-xs py-2 rounded-xl"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        {t.deletePlan}
+                      </button>
+                    </div>
 
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteSession(session)}
-                      className="flex items-center justify-center gap-1.5 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-400 font-semibold text-xs py-2 rounded-xl"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      Usuń trening
-                    </button>
-                  </div>
+                    {isExpanded && (
+                      <div className="bg-zinc-950/80 border border-zinc-800/70 rounded-xl p-3 space-y-3 text-xs overflow-hidden">
+                        {session.exercises.map((ex) => {
+                          const completedSets = ex.sets.filter((s) => s.isCompleted);
+                          const isCardio =
+                            ex.exerciseType === 'Cardio' || ex.muscleGroup === 'Cardio';
 
-                  {isExpanded && (
-                    <div className="bg-zinc-950/80 border border-zinc-800/70 rounded-xl p-3 space-y-3 text-xs overflow-hidden">
-                      {session.exercises.map((ex) => {
-                        const completedSets = ex.sets.filter((s) => s.isCompleted);
-                        const isCardio =
-                          ex.exerciseType === 'Cardio' || ex.muscleGroup === 'Cardio';
-                        const exVolume = !isCardio
-                          ? completedSets.reduce((acc, s) => acc + s.weightKg * s.reps, 0)
-                          : 0;
-
-                        return (
-                          <div key={ex.exerciseName} className="space-y-1.5">
-                            <div className="flex items-start justify-between gap-2">
-                              <p className="font-semibold text-amber-400 break-words [overflow-wrap:anywhere] min-w-0">
-                                {ex.exerciseName}{' '}
-                                <span className="text-[10px] text-zinc-500 font-normal">
-                                  ({ex.muscleGroup})
-                                </span>
+                          return (
+                            <div key={ex.exerciseName} className="space-y-1.5">
+                              <p className="font-semibold text-sky-400 break-words">
+                                {ex.exerciseName}
                               </p>
-                              {!isCardio && exVolume > 0 && (
-                                <span className="text-[11px] text-zinc-400 shrink-0">
-                                  Suma: {Math.round(exVolume)} kg
-                                </span>
-                              )}
-                            </div>
-                            {completedSets.length === 0 ? (
-                              <p className="text-zinc-500">Brak zaliczonych serii</p>
-                            ) : (
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                                 {completedSets.map((s) => (
                                   <div
                                     key={s.id}
                                     className="bg-zinc-900 border border-zinc-800 px-2.5 py-1.5 rounded-lg flex justify-between text-zinc-300"
                                   >
-                                    <span className="text-zinc-500">Seria {s.setNumber}</span>
+                                    <span className="text-zinc-500">#{s.setNumber}</span>
                                     <span className="font-semibold">
                                       {isCardio
                                         ? `${s.reps} min @ ${s.weightKg}%`
-                                        : `${s.reps} powt. × ${s.weightKg} kg`}
+                                        : `${s.reps} × ${s.weightKg} kg`}
                                     </span>
                                   </div>
                                 ))}
                               </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          {confirmDeleteTemplate && (
+            <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="bg-zinc-900 border border-red-600/60 rounded-2xl p-5 max-w-sm w-full shadow-2xl space-y-4">
+                <p className="font-bold text-sm text-white break-words">
+                  {confirmDeleteTemplate.name}
+                </p>
+                <div className="flex justify-end gap-2">
+                  <button
+                    onClick={() => setConfirmDeleteTemplate(null)}
+                    className="px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold rounded-xl"
+                  >
+                    {t.cancel}
+                  </button>
+                  <button
+                    onClick={async () => {
+                      await api.deleteWorkoutTemplate(confirmDeleteTemplate.id);
+                      setConfirmDeleteTemplate(null);
+                      await loadPlansAndActive();
+                    }}
+                    className="px-4 py-2 bg-red-600 hover:bg-red-500 text-white text-xs font-bold rounded-xl"
+                  >
+                    OK
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {showNewPlanForm && (
+            <div className="bg-zinc-900 border border-sky-500/30 rounded-2xl p-4 space-y-3">
+              <h3 className="text-sm font-semibold text-sky-400">{t.newPlanBtn}</h3>
+              {renderPlanFieldsForm(t.savePlanBtn, () => {
+                setShowNewPlanForm(false);
+                setPlanFormError(null);
+              })}
+            </div>
+          )}
+
+          {loading ? (
+            <div className="text-center py-8 text-zinc-500 text-sm">...</div>
+          ) : templates.length === 0 ? (
+            <div className="bg-zinc-900/50 border border-dashed border-zinc-800 rounded-2xl p-6 text-center text-sm text-zinc-500">
+              —
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {templates.map((tpl, idx) => {
+                const isExpanded = expandedTemplateId === tpl.id;
+                const isEditingThisCard = editingTemplateId === tpl.id;
+
+                return (
+                  <div
+                    key={tpl.id}
+                    className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3 overflow-hidden"
+                  >
+                    <div className="min-w-0">
+                      <h3 className="font-bold text-white text-base break-words">{tpl.name}</h3>
+                      <p className="text-xs text-zinc-400 mt-1 line-clamp-2 break-words">
+                        {tpl.exercises.map((e) => e.exerciseName).join(' • ')}
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingTemplateId(null);
+                          setPlanFormError(null);
+                          setExpandedTemplateId(isExpanded ? null : tpl.id);
+                        }}
+                        className="flex items-center justify-center gap-1.5 bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 font-semibold text-xs py-2 rounded-xl transition"
+                      >
+                        {isExpanded ? (
+                          <>
+                            <ChevronUp className="w-4 h-4 text-sky-400" />
+                            {t.hideExercises}
+                          </>
+                        ) : (
+                          <>
+                            <ChevronDown className="w-4 h-4 text-sky-400" />
+                            {t.exercisesCount} ({tpl.exercises.length})
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => toggleInlineEditPlan(tpl)}
+                        className={`flex items-center justify-center gap-1.5 border font-semibold text-xs py-2 rounded-xl transition ${
+                          isEditingThisCard
+                            ? 'bg-sky-500/20 border-sky-500 text-sky-300'
+                            : 'bg-zinc-950 hover:bg-zinc-800 border-zinc-800 text-zinc-200'
+                        }`}
+                      >
+                        <Pencil className="w-3.5 h-3.5 text-sky-400" />
+                        {isEditingThisCard ? t.cancel : t.editPlan}
+                      </button>
+                    </div>
+
+                    {managePlansMode && (
+                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-zinc-800">
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => moveTemplate(idx, -1)}
+                            className="p-2 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-30 rounded-xl text-zinc-200"
+                          >
+                            <ArrowUp className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === templates.length - 1}
+                            onClick={() => moveTemplate(idx, 1)}
+                            className="p-2 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-30 rounded-xl text-zinc-200"
+                          >
+                            <ArrowDown className="w-4 h-4" />
+                          </button>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteTemplate(tpl)}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 bg-red-500/15 hover:bg-red-500/25 border border-red-500/40 text-red-400 font-semibold text-xs rounded-xl"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          {t.deletePlan}
+                        </button>
+                      </div>
+                    )}
+
+                    {isExpanded && (
+                      <div className="bg-zinc-950/80 border border-zinc-800/80 rounded-xl p-3 divide-y divide-zinc-800/60 text-xs overflow-hidden">
+                        {tpl.exercises.map((ex) => (
+                          <div key={ex.id} className="py-2 space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <span className="font-semibold text-zinc-200 break-words">
+                                  {ex.exerciseName}
+                                </span>
+                                <span className="ml-2 text-[10px] bg-zinc-800 text-zinc-400 px-1.5 py-0.5 rounded">
+                                  {translateMuscleGroup(ex.muscleGroup)}
+                                </span>
+                              </div>
+                              <span className="text-zinc-400 shrink-0">
+                                {ex.exerciseType === 'Cardio'
+                                  ? 'Cardio'
+                                  : `${ex.targetSets} ${isEn ? 'sets' : 'ser.'} • ${
+                                      ex.restSeconds
+                                    }s`}
+                              </span>
+                            </div>
+                            {ex.notes && (
+                              <p className="text-[11px] text-zinc-400 break-words">{ex.notes}</p>
                             )}
                           </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  // --- WIDOK GŁÓWNY ZAKŁADKI TRENING ---
-  return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="text-lg font-bold text-white flex items-center gap-2">
-          <Dumbbell className="w-5 h-5 text-amber-400" />
-          Plany treningowe
-        </h2>
-
-        {templates.length > 0 && (
-          <button
-            type="button"
-            onClick={() => setManagePlansMode(!managePlansMode)}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
-              managePlansMode
-                ? 'bg-zinc-200 text-zinc-950'
-                : 'bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300'
-            }`}
-            title="Zmień kolejność lub usuń plany"
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5 text-amber-400" />
-            <span>{managePlansMode ? 'Gotowe' : 'Kolejność'}</span>
-          </button>
-        )}
-      </div>
-
-      <div className="grid grid-cols-2 gap-2.5">
-        <button
-          type="button"
-          onClick={() => setSubView('history')}
-          className="flex items-center justify-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 font-semibold text-xs py-2.5 rounded-xl transition"
-        >
-          <History className="w-4 h-4 text-amber-400" />
-          Historia
-        </button>
-
-        <button
-          type="button"
-          onClick={openNewPlanForm}
-          className="flex items-center justify-center gap-1.5 bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs py-2.5 rounded-xl transition"
-        >
-          <Plus className="w-4 h-4" />
-          Nowy plan
-        </button>
-      </div>
-
-      {confirmDeleteTemplate && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-zinc-900 border border-red-600/60 rounded-2xl p-5 max-w-sm w-full shadow-2xl space-y-4">
-            <div className="flex items-start gap-3">
-              <AlertTriangle className="w-6 h-6 text-red-400 shrink-0 mt-0.5" />
-              <div className="text-xs text-zinc-200 space-y-1.5">
-                <p className="font-bold text-sm text-white break-words">
-                  Usunąć plan treningowy „{confirmDeleteTemplate.name}”?
-                </p>
-                <p className="text-zinc-400">
-                  Wykonane wcześniej treningi pozostaną zapisane w historii.
-                </p>
-              </div>
-            </div>
-            <div className="flex justify-end gap-2">
-              <button
-                onClick={() => setConfirmDeleteTemplate(null)}
-                className="px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold rounded-xl"
-              >
-                Anuluj
-              </button>
-              <button
-                onClick={async () => {
-                  await api.deleteWorkoutTemplate(confirmDeleteTemplate.id);
-                  setConfirmDeleteTemplate(null);
-                  await loadPlansAndActive();
-                }}
-                className="px-4 py-2 bg-red-600 hover:bg-red-500 text-white text-xs font-bold rounded-xl"
-              >
-                Tak, usuń
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {showNewPlanForm && (
-        <div className="bg-zinc-900 border border-amber-500/30 rounded-2xl p-4 space-y-3">
-          <h3 className="text-sm font-semibold text-amber-400">Utwórz plan treningowy</h3>
-          {renderPlanFieldsForm('Zapisz plan', () => {
-            setShowNewPlanForm(false);
-            setPlanFormError(null);
-          })}
-        </div>
-      )}
-
-      {loading ? (
-        <div className="text-center py-8 text-zinc-500 text-sm">Ładowanie planów...</div>
-      ) : templates.length === 0 ? (
-        <div className="bg-zinc-900/50 border border-dashed border-zinc-800 rounded-2xl p-6 text-center text-sm text-zinc-500">
-          Nie masz jeszcze żadnego planu treningowego. Kliknij „Nowy plan”, aby dodać pierwszy!
-        </div>
-      ) : (
-        <div className="space-y-3">
-          {templates.map((tpl, idx) => {
-            const isExpanded = expandedTemplateId === tpl.id;
-            const isEditingThisCard = editingTemplateId === tpl.id;
-
-            return (
-              <div
-                key={tpl.id}
-                className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3 overflow-hidden"
-              >
-                <div className="min-w-0">
-                  <h3 className="font-bold text-white text-base break-words">{tpl.name}</h3>
-                  <p className="text-xs text-zinc-400 mt-1 line-clamp-2 break-words">
-                    {tpl.exercises.map((e) => e.exerciseName).join(' • ')}
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingTemplateId(null);
-                      setPlanFormError(null);
-                      setExpandedTemplateId(isExpanded ? null : tpl.id);
-                    }}
-                    className="flex items-center justify-center gap-1.5 bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 font-semibold text-xs py-2 rounded-xl transition"
-                  >
-                    {isExpanded ? (
-                      <>
-                        <ChevronUp className="w-4 h-4 text-amber-400" />
-                        Ukryj ćwiczenia
-                      </>
-                    ) : (
-                      <>
-                        <ChevronDown className="w-4 h-4 text-amber-400" />
-                        Ćwiczenia ({tpl.exercises.length})
-                      </>
+                        ))}
+                      </div>
                     )}
-                  </button>
 
-                  <button
-                    type="button"
-                    onClick={() => toggleInlineEditPlan(tpl)}
-                    className={`flex items-center justify-center gap-1.5 border font-semibold text-xs py-2 rounded-xl transition ${
-                      isEditingThisCard
-                        ? 'bg-amber-500/20 border-amber-500 text-amber-300'
-                        : 'bg-zinc-950 hover:bg-zinc-800 border-zinc-800 text-zinc-200'
-                    }`}
-                  >
-                    <Pencil className="w-3.5 h-3.5 text-amber-400" />
-                    {isEditingThisCard ? 'Zwiń edycję' : 'Edytuj plan'}
-                  </button>
-                </div>
-
-                {managePlansMode && (
-                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-zinc-800">
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        disabled={idx === 0}
-                        onClick={() => moveTemplate(idx, -1)}
-                        className="p-2 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-30 rounded-xl text-zinc-200"
-                        title="Przesuń w górę"
-                      >
-                        <ArrowUp className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={idx === templates.length - 1}
-                        onClick={() => moveTemplate(idx, 1)}
-                        className="p-2 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-30 rounded-xl text-zinc-200"
-                        title="Przesuń w dół"
-                      >
-                        <ArrowDown className="w-4 h-4" />
-                      </button>
-                    </div>
+                    {isEditingThisCard && (
+                      <div className="bg-zinc-950/80 border border-sky-500/40 rounded-xl p-3 pt-3">
+                        {renderPlanFieldsForm(t.updatePlanBtn)}
+                      </div>
+                    )}
 
                     <button
-                      type="button"
-                      onClick={() => setConfirmDeleteTemplate(tpl)}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 bg-red-500/15 hover:bg-red-500/25 border border-red-500/40 text-red-400 font-semibold text-xs rounded-xl"
+                      onClick={() => handleStartTemplate(tpl.id)}
+                      className="w-full flex items-center justify-center gap-2 bg-sky-500 hover:bg-sky-400 text-zinc-950 font-bold text-sm py-2.5 rounded-xl transition"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      Usuń plan
+                      <Play className="w-4 h-4 fill-current" />
+                      {t.startWorkoutBtn}
                     </button>
                   </div>
-                )}
-
-                {isExpanded && (
-                  <div className="bg-zinc-950/80 border border-zinc-800/80 rounded-xl p-3 divide-y divide-zinc-800/60 text-xs overflow-hidden">
-                    {tpl.exercises.map((ex) => (
-                      <div key={ex.id} className="py-2 space-y-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="min-w-0">
-                            <span className="font-semibold text-zinc-200 break-words [overflow-wrap:anywhere]">
-                              {ex.exerciseName}
-                            </span>
-                            <span className="ml-2 text-[10px] bg-zinc-800 text-zinc-400 px-1.5 py-0.5 rounded">
-                              {ex.muscleGroup}
-                            </span>
-                          </div>
-                          <span className="text-zinc-400 shrink-0">
-                            {ex.targetSets} serii • {ex.restSeconds}s
-                          </span>
-                        </div>
-                        {ex.notes && (
-                          <p className="text-[11px] text-zinc-400 break-words [overflow-wrap:anywhere]">
-                            Notatka: {ex.notes}
-                          </p>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {isEditingThisCard && (
-                  <div className="bg-zinc-950/80 border border-amber-500/40 rounded-xl p-3 pt-3">
-                    {renderPlanFieldsForm('Zaktualizuj plan')}
-                  </div>
-                )}
-
-                <button
-                  onClick={() => handleStartTemplate(tpl.id)}
-                  className="w-full flex items-center justify-center gap-2 bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-sm py-2.5 rounded-xl transition"
-                >
-                  <Play className="w-4 h-4 fill-current" />
-                  Rozpocznij trening
-                </button>
-              </div>
-            );
-          })}
-        </div>
+                );
+              })}
+            </div>
+          )}
+        </>
       )}
     </div>
   );
@@ -1503,12 +1642,18 @@ export function WorkoutTab() {
 
 function SetRow({
   set,
+  isCardio,
+  distanceValue,
+  onChangeDistance,
   isEditing,
   isHistoryEdit,
   onToggle,
   onDelete,
 }: {
   set: SetLog;
+  isCardio: boolean;
+  distanceValue: string;
+  onChangeDistance: (val: string) => void;
   isEditing: boolean;
   isHistoryEdit: boolean;
   onToggle: (weightKg: number, reps: number) => void;
@@ -1521,61 +1666,104 @@ function SetRow({
   return (
     <div
       className={`grid grid-cols-12 gap-1.5 items-center rounded-xl px-1 py-1.5 transition ${
-        set.isCompleted ? 'bg-emerald-950/40' : 'bg-zinc-950/60'
+        set.isCompleted ? 'bg-sky-950/40' : 'bg-zinc-950/60'
       }`}
     >
       <div className="col-span-1 text-center text-xs font-bold text-zinc-300">
         {set.setNumber}
       </div>
-      <div className="col-span-4 text-center text-xs text-zinc-400 truncate">
-        {set.previousPerformance ?? '—'}
-      </div>
-      <div className="col-span-2">
-        <input
-          type="number"
-          min={0}
-          max={250}
-          value={reps}
-          onChange={(e) => {
-            const val = e.target.value;
-            if (val === '') {
-              setReps('');
-              return;
-            }
-            const num = Math.min(250, Math.max(0, Number(val)));
-            setReps(String(num));
-          }}
-          placeholder="0"
-          className="no-spinner w-full bg-zinc-900 border border-zinc-800 rounded-lg py-1 text-center text-sm font-semibold text-white focus:outline-none focus:border-amber-500"
-        />
-      </div>
-      <div className="col-span-3">
-        <input
-          type="number"
-          step="0.5"
-          min={0}
-          max={1000}
-          value={weight}
-          onChange={(e) => {
-            const val = e.target.value;
-            if (val === '') {
-              setWeight('');
-              return;
-            }
-            const num = Math.min(1000, Math.max(0, Number(val)));
-            setWeight(String(num));
-          }}
-          placeholder="0"
-          className="no-spinner w-full bg-zinc-900 border border-zinc-800 rounded-lg py-1 text-center text-sm font-semibold text-white focus:outline-none focus:border-amber-500"
-        />
-      </div>
+
+      {isCardio ? (
+        <>
+          <div className="col-span-3">
+            <input
+              type="number"
+              min={0}
+              max={250}
+              value={reps}
+              onChange={(e) => setReps(e.target.value)}
+              placeholder="20"
+              className="no-spinner w-full bg-zinc-900 border border-zinc-800 rounded-lg py-1 text-center text-sm font-semibold text-white focus:outline-none focus:border-sky-500"
+            />
+          </div>
+          <div className="col-span-3">
+            <input
+              type="number"
+              step="0.5"
+              min={0}
+              max={30}
+              value={weight}
+              onChange={(e) => setWeight(e.target.value)}
+              placeholder="7"
+              className="no-spinner w-full bg-zinc-900 border border-zinc-800 rounded-lg py-1 text-center text-sm font-semibold text-white focus:outline-none focus:border-sky-500"
+            />
+          </div>
+          <div className="col-span-3">
+            <input
+              type="number"
+              step="0.1"
+              min={0}
+              max={100}
+              value={distanceValue}
+              onChange={(e) => onChangeDistance(e.target.value)}
+              placeholder="2.5"
+              className="no-spinner w-full bg-zinc-900 border border-zinc-800 rounded-lg py-1 text-center text-sm font-semibold text-white focus:outline-none focus:border-sky-500"
+            />
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="col-span-4 text-center text-xs text-zinc-400 truncate">
+            {set.previousPerformance ?? '—'}
+          </div>
+          <div className="col-span-2">
+            <input
+              type="number"
+              min={0}
+              max={250}
+              value={reps}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (val === '') {
+                  setReps('');
+                  return;
+                }
+                const num = Math.min(250, Math.max(0, Number(val)));
+                setReps(String(num));
+              }}
+              placeholder="0"
+              className="no-spinner w-full bg-zinc-900 border border-zinc-800 rounded-lg py-1 text-center text-sm font-semibold text-white focus:outline-none focus:border-sky-500"
+            />
+          </div>
+          <div className="col-span-3">
+            <input
+              type="number"
+              step="0.5"
+              min={0}
+              max={1000}
+              value={weight}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (val === '') {
+                  setWeight('');
+                  return;
+                }
+                const num = Math.min(1000, Math.max(0, Number(val)));
+                setWeight(String(num));
+              }}
+              placeholder="0"
+              className="no-spinner w-full bg-zinc-900 border border-zinc-800 rounded-lg py-1 text-center text-sm font-semibold text-white focus:outline-none focus:border-sky-500"
+            />
+          </div>
+        </>
+      )}
+
       <div className="col-span-2 flex justify-center">
         {isEditing ? (
           <button
             type="button"
             onClick={onDelete}
             className="w-8 h-8 rounded-lg bg-red-500/20 hover:bg-red-500 text-red-400 hover:text-white flex items-center justify-center transition"
-            title="Usuń tę serię"
           >
             <Trash2 className="w-4 h-4" />
           </button>
@@ -1591,9 +1779,9 @@ function SetRow({
             }}
             className={`w-8 h-8 rounded-lg flex items-center justify-center transition ${
               savedFlash
-                ? 'bg-amber-400 text-zinc-950'
+                ? 'bg-sky-300 text-zinc-950'
                 : set.isCompleted
-                ? 'bg-emerald-500 text-zinc-950 shadow-md shadow-emerald-500/20'
+                ? 'bg-sky-500 text-zinc-950 shadow-md shadow-sky-500/20'
                 : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-400'
             }`}
           >

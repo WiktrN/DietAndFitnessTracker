@@ -1,24 +1,56 @@
 import { useMemo } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { useLanguage } from '../utils/i18n';
 
 const MONTHS_PL = [
-  'Styczeń', 'Luty', 'Marzec', 'Kwiecień', 'Maj', 'Czerwiec',
-  'Lipiec', 'Sierpień', 'Wrzesień', 'Październik', 'Listopad', 'Grudzień',
+  'Styczeń',
+  'Luty',
+  'Marzec',
+  'Kwiecień',
+  'Maj',
+  'Czerwiec',
+  'Lipiec',
+  'Sierpień',
+  'Wrzesień',
+  'Październik',
+  'Listopad',
+  'Grudzień',
 ];
 
-const WEEKDAYS_PL = ['Pon', 'Wt', 'Śr', 'Czw', 'Pt', 'Sob', 'Nie'];
+const MONTHS_EN = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
 
-export type CalendarDayVariant = 'empty' | 'partial' | 'ontarget' | 'trained';
+const WEEKDAYS_PL = ['PON', 'WT', 'ŚR', 'CZW', 'PT', 'SOB', 'NIE'];
+const WEEKDAYS_EN = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
+
+export type CalendarDayVariant = 'ontarget' | 'partial' | 'trained' | 'empty';
+
+export interface CalendarLegendItem {
+  label: string;
+  className: string;
+}
 
 interface UnifiedCalendarProps {
   year: number;
-  month: number; // 0-11
+  month: number;
   onChangeYear: (year: number) => void;
   onChangeMonth: (month: number) => void;
   selectedDate: string | null;
-  onSelectDate: (iso: string) => void;
-  getDayVariant: (iso: string) => CalendarDayVariant;
-  legend?: { label: string; className: string }[];
+  onSelectDate: (isoDate: string) => void;
+  getDayVariant: (isoDate: string) => CalendarDayVariant;
+  legend?: CalendarLegendItem[];
 }
 
 export function UnifiedCalendar({
@@ -31,75 +63,65 @@ export function UnifiedCalendar({
   getDayVariant,
   legend,
 }: UnifiedCalendarProps) {
+  const [lang] = useLanguage();
+  const isEn = lang === 'en';
+  const monthsList = isEn ? MONTHS_EN : MONTHS_PL;
+  const weekdaysList = isEn ? WEEKDAYS_EN : WEEKDAYS_PL;
+
   const today = useMemo(() => new Date(), []);
   const todayIso = today.toISOString().split('T')[0];
 
-  // Dynamiczny zakres lat: w 2027 sam doda się 2028, w 2028 doda się 2029 itd.
-  const availableYears = useMemo(() => {
-    const currentYear = new Date().getFullYear();
-    const maxYear = Math.max(currentYear + 1, 2027);
+  const yearOptions = useMemo(() => {
+    const currentYear = today.getFullYear();
     const list: number[] = [];
-    for (let y = 2026; y <= maxYear; y++) list.push(y);
+    for (let y = currentYear - 5; y <= currentYear + 2; y++) {
+      list.push(y);
+    }
     return list;
-  }, []);
+  }, [today]);
 
-  const shiftMonth = (dir: -1 | 1) => {
-    const nextMonth = month + dir;
-    if (nextMonth < 0) {
-      if (year > availableYears[0]) {
-        onChangeYear(year - 1);
-        onChangeMonth(11);
-      }
-    } else if (nextMonth > 11) {
-      if (year < availableYears[availableYears.length - 1]) {
-        onChangeYear(year + 1);
-        onChangeMonth(0);
-      }
-    } else {
-      onChangeMonth(nextMonth);
-    }
-  };
+  const calendarDays = useMemo(() => {
+    const firstDay = new Date(year, month, 1);
+    const startOffset = (firstDay.getDay() + 6) % 7;
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
 
-  const calendarCells = useMemo(() => {
-    const firstDayOfMonth = new Date(year, month, 1);
-    const startOffset = (firstDayOfMonth.getDay() + 6) % 7;
-    const totalDays = new Date(year, month + 1, 0).getDate();
-
-    const cells: Array<{ dayNum: number; iso: string } | null> = [];
+    const cells: Array<{ iso: string | null; dayNumber: number | null }> = [];
     for (let i = 0; i < startOffset; i++) {
-      cells.push(null);
+      cells.push({ iso: null, dayNumber: null });
     }
-    for (let d = 1; d <= totalDays; d++) {
-      const iso = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-      cells.push({ dayNum: d, iso });
-    }
-    while (cells.length < 42) {
-      cells.push(null);
+    for (let d = 1; d <= daysInMonth; d++) {
+      const m = String(month + 1).padStart(2, '0');
+      const dayStr = String(d).padStart(2, '0');
+      cells.push({ iso: `${year}-${m}-${dayStr}`, dayNumber: d });
     }
     return cells;
   }, [year, month]);
 
+  const shiftMonth = (offset: number) => {
+    const next = new Date(year, month + offset, 1);
+    onChangeYear(next.getFullYear());
+    onChangeMonth(next.getMonth());
+  };
+
   return (
     <div className="space-y-3">
-      {/* Nawigacja < Miesiąc > + Wybór roku */}
+      {/* Pasek wyboru miesiąca i roku */}
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 bg-zinc-950 border border-zinc-800 rounded-xl p-1">
+        <div className="flex items-center gap-1 bg-zinc-950 border border-zinc-800 rounded-xl p-1">
           <button
             type="button"
             onClick={() => shiftMonth(-1)}
-            className="p-1.5 hover:bg-zinc-800 rounded-lg text-zinc-300 transition"
-            title="Poprzedni miesiąc"
+            className="p-1.5 hover:bg-zinc-800 rounded-lg text-zinc-400 hover:text-white transition"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
-          <span className="min-w-[96px] text-center text-xs font-bold text-white px-1">
-            {MONTHS_PL[month]}
+          <span className="text-xs font-bold text-zinc-100 w-24 text-center">
+            {monthsList[month]}
           </span>
           <button
             type="button"
             onClick={() => shiftMonth(1)}
-            className="p-1.5 hover:bg-zinc-800 rounded-lg text-zinc-300 transition"
-            title="Następny miesiąc"
+            className="p-1.5 hover:bg-zinc-800 rounded-lg text-zinc-400 hover:text-white transition"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
@@ -110,59 +132,58 @@ export function UnifiedCalendar({
           onChange={(e) => onChangeYear(Number(e.target.value))}
           className="bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs font-bold text-amber-400 focus:outline-none focus:border-amber-500"
         >
-          {availableYears.map((yr) => (
-            <option key={yr} value={yr}>
-              Rok {yr}
+          {yearOptions.map((y) => (
+            <option key={y} value={y}>
+              {isEn ? `Year ${y}` : `Rok ${y}`}
             </option>
           ))}
         </select>
       </div>
 
-      {/* Nagłówki dni tygodnia (Pon - Nie) */}
-      <div className="grid grid-cols-7 gap-1.5 pt-1 text-center">
-        {WEEKDAYS_PL.map((wd) => (
-          <div key={wd} className="text-[10px] font-bold uppercase text-zinc-500">
-            {wd}
-          </div>
+      {/* Nagłówki dni tygodnia */}
+      <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-semibold text-zinc-500">
+        {weekdaysList.map((d) => (
+          <div key={d}>{d}</div>
         ))}
       </div>
 
-      {/* Stateczna siatka 6 tygodni (42 kafelki) */}
+      {/* Siatka dni miesiąca */}
       <div className="grid grid-cols-7 gap-1.5">
-        {calendarCells.map((cell, idx) => {
-          if (!cell) {
+        {calendarDays.map((cell, idx) => {
+          if (!cell.iso || !cell.dayNumber) {
             return <div key={`empty-${idx}`} className="h-9" />;
           }
 
-          const { dayNum, iso } = cell;
-          const variant = getDayVariant(iso);
-          const isSelected = iso === selectedDate;
-          const isToday = iso === todayIso;
+          const isSelected = cell.iso === selectedDate;
+          const isToday = cell.iso === todayIso;
+          const variant = getDayVariant(cell.iso);
 
-          let style = 'bg-zinc-950/70 text-zinc-400 hover:bg-zinc-800';
+          let cellStyle =
+            'bg-zinc-950 border border-zinc-800/80 text-zinc-400 hover:border-zinc-700';
+
           if (variant === 'ontarget' || variant === 'trained') {
-            style = 'bg-emerald-500/25 border border-emerald-500/60 text-emerald-300';
+            cellStyle =
+              'bg-emerald-500/20 border border-emerald-500/50 text-emerald-300 font-bold';
           } else if (variant === 'partial') {
-            style = 'bg-sky-500/20 border border-sky-500/50 text-sky-300';
+            cellStyle = 'bg-sky-500/20 border border-sky-500/50 text-sky-300 font-bold';
           }
 
           if (isSelected) {
-            style += ' ring-2 ring-amber-400';
+            cellStyle += ' ring-2 ring-amber-400 text-white';
           } else if (isToday) {
-            style += ' ring-1 ring-amber-400/80 font-extrabold text-amber-300';
+            cellStyle += ' ring-1 ring-sky-400';
           }
 
           return (
             <button
-              key={iso}
+              key={cell.iso}
               type="button"
-              onClick={() => onSelectDate(iso)}
-              title={isSelected ? 'Kliknij ponownie, aby odznaczyć dzień' : undefined}
-              className={`relative h-9 rounded-lg text-xs font-semibold flex items-center justify-center transition ${style}`}
+              onClick={() => onSelectDate(cell.iso!)}
+              className={`h-9 rounded-xl text-xs flex flex-col items-center justify-center relative transition ${cellStyle}`}
             >
-              {dayNum}
+              <span>{cell.dayNumber}</span>
               {isToday && (
-                <span className="absolute bottom-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-amber-400" />
+                <span className="w-1 h-1 rounded-full bg-amber-400 absolute bottom-1" />
               )}
             </button>
           );
@@ -170,11 +191,11 @@ export function UnifiedCalendar({
       </div>
 
       {/* Legenda */}
-      {legend && (
-        <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px] text-zinc-400">
+      {legend && legend.length > 0 && (
+        <div className="flex items-center flex-wrap gap-4 pt-1 text-[11px] text-zinc-400">
           {legend.map((item) => (
-            <span key={item.label} className="flex items-center gap-1">
-              <span className={`w-2.5 h-2.5 rounded-sm inline-block ${item.className}`} />
+            <span key={item.label} className="flex items-center gap-1.5">
+              <span className={`w-2.5 h-2.5 rounded-full inline-block ${item.className}`} />
               {item.label}
             </span>
           ))}

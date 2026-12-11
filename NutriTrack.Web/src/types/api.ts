@@ -97,6 +97,46 @@ export interface RecipeResponse {
   ingredients: RecipeIngredient[];
 }
 
+// --- LODÓWKA I DORADCA POSIŁKÓW AI ---
+
+export interface FridgeItem {
+  id: number;
+  name: string;
+  quantityInfo?: string | null;
+}
+
+export interface MealSlotTarget {
+  mealCategory: string;
+  targetCalories: number;
+  targetProtein: number;
+  targetCarbs: number;
+  targetFat: number;
+}
+
+export interface SuggestMealsRequest {
+  targets: MealSlotTarget[];
+  useFridge: boolean;
+  useSavedRecipes: boolean;
+  preferencesNote?: string;
+}
+
+export interface SuggestedMeal {
+  mealCategory: string;
+  mealName: string;
+  sourceType: 'saved_recipe' | 'fridge' | 'new' | string;
+  basedOnRecipeName?: string | null;
+  instructions?: string | null;
+  totalCalories: number;
+  totalProtein: number;
+  totalCarbs: number;
+  totalFat: number;
+  items: EstimatedItem[];
+}
+
+export interface SuggestMealsResponse {
+  suggestions: SuggestedMeal[];
+}
+
 // --- WORKOUT TYPES ---
 
 export interface TemplateExercise {

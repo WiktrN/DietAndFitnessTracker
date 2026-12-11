@@ -4,9 +4,12 @@ import type {
   EstimatedAndLoggedMealResponse,
   EstimatedItem,
   EstimatedMealResponse,
+  FridgeItem,
   MealLogResponse,
   RecipeResponse,
   SetLog,
+  SuggestMealsRequest,
+  SuggestMealsResponse,
   WorkoutSession,
   WorkoutTemplate,
   LoggingStreakResponse,
@@ -44,11 +47,11 @@ function getAiHeaders(): Record<string, string> {
 
 async function request<T>(endpoint: string, options?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${endpoint}`, {
+    ...options,
     headers: {
       'Content-Type': 'application/json',
       ...(options?.headers ?? {}),
     },
-    ...options,
   });
 
   if (!response.ok) {
@@ -85,6 +88,13 @@ export const api = {
       body: JSON.stringify({ text, date: date ?? null, mealCategory }),
     }),
 
+  suggestMeals: (payload: SuggestMealsRequest) =>
+    request<SuggestMealsResponse>('/Nutrition/suggest-meals', {
+      method: 'POST',
+      headers: getAiHeaders(),
+      body: JSON.stringify(payload),
+    }),
+
   logManualMeal: (meal: {
     mealName: string;
     totalCalories: number;
@@ -114,6 +124,24 @@ export const api = {
       body: JSON.stringify(goal),
     }),
 
+  // --- LODÓWKA ---
+  getFridgeItems: () => request<FridgeItem[]>('/Fridge'),
+
+  addFridgeItem: (name: string, quantityInfo?: string) =>
+    request<FridgeItem>('/Fridge', {
+      method: 'POST',
+      body: JSON.stringify({ name, quantityInfo }),
+    }),
+
+  updateFridgeItem: (id: number, name: string, quantityInfo?: string) =>
+    request<FridgeItem>(`/Fridge/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ name, quantityInfo }),
+    }),
+
+  deleteFridgeItem: (id: number) =>
+    request<void>(`/Fridge/${id}`, { method: 'DELETE' }),
+
   // --- PRZEPISY ---
   getRecipes: () => request<RecipeResponse[]>('/Recipes'),
 
@@ -122,6 +150,7 @@ export const api = {
     description?: string;
     instructions?: string;
     servings: number;
+    category?: string;
     ingredients: {
       name: string;
       amountInGrams: number;
@@ -144,6 +173,7 @@ export const api = {
       description?: string;
       instructions?: string;
       servings: number;
+      category?: string;
       ingredients: {
         name: string;
         amountInGrams: number;
@@ -165,6 +195,7 @@ export const api = {
     description?: string;
     instructions?: string;
     servings: number;
+    category?: string;
     items: EstimatedItem[];
   }) =>
     request<RecipeResponse>('/Recipes/from-ai', {
@@ -235,7 +266,13 @@ export const api = {
   deleteWorkoutTemplate: (id: number) =>
     request<void>(`/WorkoutTemplates/${id}`, { method: 'DELETE' }),
 
-  getActiveSession: () => request<WorkoutSession>('/WorkoutSessions/active'),
+  getActiveSession: async (): Promise<WorkoutSession | null> => {
+    const now = new Date();
+    const sessions = await request<WorkoutSession[]>(
+      `/WorkoutSessions/history?year=${now.getFullYear()}&month=${now.getMonth() + 1}&limit=5`
+    );
+    return sessions.find((s) => !s.finishedAt) ?? null;
+  },
 
   startWorkoutFromTemplate: (templateId: number) =>
     request<WorkoutSession>(`/WorkoutSessions/start/${templateId}`, {
@@ -320,7 +357,7 @@ export const api = {
     return request<LoggingStreakResponse>(`/Nutrition/streak${query}`);
   },
 
-  // --- CZYSZCZENIE DANYCH Z USTAWIEŃ ---
+  // --- CZYSZCZENIE I BACKUP JSON ---
   clearMealLogs: () =>
     request<void>('/data/meal-logs', { method: 'DELETE' }),
 
@@ -329,4 +366,13 @@ export const api = {
 
   clearWorkouts: () =>
     request<void>('/data/workouts', { method: 'DELETE' }),
+
+  exportBackup: () =>
+    request<unknown>('/data/export'),
+
+  importBackup: (backupData: unknown) =>
+    request<void>('/data/import', {
+      method: 'POST',
+      body: JSON.stringify(backupData),
+    }),
 };

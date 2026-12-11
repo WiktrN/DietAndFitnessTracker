@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Settings,
   Target,
@@ -25,6 +25,9 @@ import {
   ChevronRight,
   ChefHat,
   Dumbbell,
+  Download,
+  Upload,
+  Globe,
 } from 'lucide-react';
 import { api, loadCustomApiKeys, saveCustomApiKeys } from '../services/api';
 import {
@@ -32,6 +35,7 @@ import {
   saveSoundSettings,
   type SoundSettings,
 } from '../utils/sound';
+import { useLanguage } from '../utils/i18n';
 
 export interface MealSlotConfig {
   id: string;
@@ -49,13 +53,6 @@ export const DEFAULT_MEAL_SLOTS: MealSlotConfig[] = [
 const APPEARANCE_STORAGE_KEY = 'nutritrack_appearance_v1';
 
 export type FontScaleLevel = 'small' | 'normal' | 'large' | 'xlarge';
-
-const FONT_SCALE_STEPS: { id: FontScaleLevel; label: string }[] = [
-  { id: 'small', label: 'Mała' },
-  { id: 'normal', label: 'Standardowa' },
-  { id: 'large', label: 'Duża' },
-  { id: 'xlarge', label: 'Bardzo duża' },
-];
 
 export interface AppearanceSettings {
   theme: 'dark' | 'light';
@@ -104,9 +101,11 @@ export function SettingsView({
   onClose,
   onGoalSaved,
 }: SettingsViewProps) {
+  const [lang, setLang] = useLanguage();
+  const isEn = lang === 'en';
+
   const [activeSection, setActiveSection] = useState<SettingsSection | null>(null);
 
-  // 1. Cele makro
   const [goalForm, setGoalForm] = useState({
     targetCalories: 2450,
     targetProtein: 172,
@@ -117,27 +116,44 @@ export function SettingsView({
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // 2. Posiłki
   const [newSlotName, setNewSlotName] = useState('');
 
-  // 3. Wygląd
   const [appearance, setAppearance] = useState<AppearanceSettings>(() =>
     loadAppearanceSettings()
   );
 
-  // 4. Dźwięk i wibracje
   const [sound, setSound] = useState<SoundSettings>(() => loadSoundSettings());
 
-  // 5. Klucze API i czyszczenie danych
   const [apiKeys, setApiKeys] = useState(() => loadCustomApiKeys());
   const [showGroq, setShowGroq] = useState(false);
   const [showTavily, setShowTavily] = useState(false);
   const [confirmClear, setConfirmClear] = useState<ClearTarget | null>(null);
   const [clearing, setClearing] = useState(false);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const fontScaleSteps: { id: FontScaleLevel; label: string }[] = [
+    { id: 'small', label: isEn ? 'Small' : 'Mała' },
+    { id: 'normal', label: isEn ? 'Standard' : 'Standardowa' },
+    { id: 'large', label: isEn ? 'Large' : 'Duża' },
+    { id: 'xlarge', label: isEn ? 'Extra large' : 'Bardzo duża' },
+  ];
+
+  const translateDefaultSlotName = (slot: MealSlotConfig) => {
+    if (!isEn) {
+      return slot.name.charAt(0).toUpperCase() + slot.name.slice(1);
+    }
+    const lower = slot.name.toLowerCase();
+    if (slot.id === 'sniadanie' || lower === 'śniadanie') return 'Breakfast';
+    if (slot.id === 'obiad' || lower === 'obiad') return 'Lunch';
+    if (slot.id === 'kolacja' || lower === 'kolacja') return 'Dinner';
+    if (slot.id === 'przekaska' || lower === 'przekąska') return 'Snack';
+    return slot.name;
+  };
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
-    setTimeout(() => setToastMsg(null), 3000);
+    setTimeout(() => setToastMsg(null), 3500);
   };
 
   useEffect(() => {
@@ -162,10 +178,16 @@ export function SettingsView({
     try {
       setErrorMsg(null);
       await api.setNutritionGoal(goalForm);
-      showToast('Zapisano nowy cel makroskładników!');
+      showToast(isEn ? 'Saved new macro goals!' : 'Zapisano nowy cel makroskładników!');
       onGoalSaved();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Nie udało się zapisać celu.');
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : isEn
+          ? 'Failed to save goal.'
+          : 'Nie udało się zapisać celu.'
+      );
     }
   };
 
@@ -216,7 +238,70 @@ export function SettingsView({
   const handleSaveApiKeys = (e: React.FormEvent) => {
     e.preventDefault();
     saveCustomApiKeys(apiKeys);
-    showToast('Zapisano klucze API lokalnie w przeglądarce!');
+    showToast(
+      isEn
+        ? 'API keys saved locally in your browser!'
+        : 'Zapisano klucze API lokalnie w przeglądarce!'
+    );
+  };
+
+  const handleExportJson = async () => {
+    try {
+      setBackupBusy(true);
+      setErrorMsg(null);
+      const data = await api.exportBackup();
+      const blob = new Blob([JSON.stringify(data, null, 2)], {
+        type: 'application/json',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const stamp = new Date().toISOString().split('T')[0];
+      a.href = url;
+      a.download = `nutritrack-backup-${stamp}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast(isEn ? 'JSON backup downloaded!' : 'Pobrano kopię zapasową JSON!');
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : isEn
+          ? 'Failed to export data.'
+          : 'Nie udało się wyeksportować danych.'
+      );
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleImportJsonFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    try {
+      setBackupBusy(true);
+      setErrorMsg(null);
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      await api.importBackup(parsed);
+      onGoalSaved();
+      showToast(
+        isEn
+          ? 'All data restored from JSON file!'
+          : 'Przywrócono wszystkie dane z pliku JSON!'
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? `JSON import error: ${err.message}`
+          : isEn
+          ? 'Invalid JSON backup file.'
+          : 'Nieprawidłowy plik kopii zapasowej JSON.'
+      );
+    } finally {
+      setBackupBusy(false);
+    }
   };
 
   const executeClearData = async () => {
@@ -230,9 +315,19 @@ export function SettingsView({
 
       setConfirmClear(null);
       onGoalSaved();
-      showToast('Wybrane dane zostały trwale usunięte.');
+      showToast(
+        isEn
+          ? 'Selected data has been permanently deleted.'
+          : 'Wybrane dane zostały trwale usunięte.'
+      );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Nie udało się wyczyścić danych.');
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : isEn
+          ? 'Failed to clear data.'
+          : 'Nie udało się wyczyścić danych.'
+      );
     } finally {
       setClearing(false);
     }
@@ -241,52 +336,68 @@ export function SettingsView({
   const menuCards: {
     id: SettingsSection;
     title: string;
+    shortTitle: string;
     subtitle: string;
     icon: React.ReactNode;
   }[] = [
     {
       id: 'macros',
-      title: 'Cele makroskładników',
-      subtitle: 'Kalorie, białko, węglowodany, tłuszcze i data obowiązywania',
-      icon: <Target className="w-5 h-5 text-amber-400" />,
+      title: isEn ? 'Macro goals' : 'Cele makroskładników',
+      shortTitle: isEn ? 'Macros' : 'Makroskładniki',
+      subtitle: isEn
+        ? 'Calories, protein, carbs, fats and effective date'
+        : 'Kalorie, białko, węglowodany, tłuszcze i data obowiązywania',
+      icon: <Target className="w-5 h-5 text-zinc-200" />,
     },
     {
       id: 'meals',
-      title: 'Posiłki w Jadłospisie',
-      subtitle: 'Widoczność, kolejność oraz własne pory posiłków',
-      icon: <Utensils className="w-5 h-5 text-amber-400" />,
+      title: isEn ? 'Meal slots' : 'Posiłki w Jadłospisie',
+      shortTitle: isEn ? 'Meal slots' : 'Posiłki',
+      subtitle: isEn
+        ? 'Visibility, ordering and custom meal times'
+        : 'Widoczność, kolejność oraz własne pory posiłków',
+      icon: <Utensils className="w-5 h-5 text-zinc-200" />,
     },
     {
       id: 'appearance',
-      title: 'Wygląd i dostępność',
-      subtitle: 'Motyw jasny lub ciemny, rozmiar czcionki i pogrubienie',
-      icon: <Sliders className="w-5 h-5 text-amber-400" />,
+      title: isEn ? 'Appearance & language' : 'Wygląd, język i dostępność',
+      shortTitle: isEn ? 'Appearance' : 'Wygląd i język',
+      subtitle: isEn
+        ? 'Language PL/EN, light or dark theme, font size and bold text'
+        : 'Język PL/EN, motyw jasny lub ciemny, rozmiar czcionki i pogrubienie',
+      icon: <Sliders className="w-5 h-5 text-zinc-200" />,
     },
     {
       id: 'sound',
-      title: 'Dźwięk i wibracje',
-      subtitle: 'Powiadomienia o zakończeniu przerwy między seriami',
-      icon: <Volume2 className="w-5 h-5 text-amber-400" />,
+      title: isEn ? 'Sound & vibration' : 'Dźwięk i wibracje',
+      shortTitle: isEn ? 'Sound' : 'Dźwięk',
+      subtitle: isEn
+        ? 'Rest timer alerts between workout sets'
+        : 'Powiadomienia o zakończeniu przerwy między seriami',
+      icon: <Volume2 className="w-5 h-5 text-zinc-200" />,
     },
     {
       id: 'data',
-      title: 'Klucze AI i czyszczenie danych',
-      subtitle: 'Własne klucze API Groq / Tavily oraz reset zakładek',
-      icon: <Database className="w-5 h-5 text-amber-400" />,
+      title: isEn ? 'AI keys, JSON backup & reset' : 'Klucze AI, backup JSON i czyszczenie',
+      shortTitle: isEn ? 'Data & AI' : 'Dane i AI',
+      subtitle: isEn
+        ? 'Groq / Tavily keys, backup export/import and tab cleanup'
+        : 'Klucze Groq / Tavily, eksport/import kopii oraz reset zakładek',
+      icon: <Database className="w-5 h-5 text-zinc-200" />,
     },
   ];
 
   const currentSectionTitle =
-    menuCards.find((c) => c.id === activeSection)?.title ?? 'Ustawienia aplikacji';
+    menuCards.find((c) => c.id === activeSection)?.shortTitle ??
+    (isEn ? 'Settings' : 'Ustawienia');
 
   const currentFontIndex = Math.max(
     0,
-    FONT_SCALE_STEPS.findIndex((s) => s.id === appearance.fontScale)
+    fontScaleSteps.findIndex((s) => s.id === appearance.fontScale)
   );
 
   return (
     <div className="space-y-4 pb-10">
-      {/* Górny pasek nawigacji Ustawień */}
       <div className="flex items-center justify-between gap-2">
         <button
           type="button"
@@ -298,21 +409,29 @@ export function SettingsView({
               onClose();
             }
           }}
-          className="inline-flex items-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 font-semibold text-xs px-3 py-2 rounded-xl"
+          className="inline-flex items-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 font-semibold text-xs px-2.5 py-1.5 rounded-xl whitespace-nowrap shrink-0"
         >
-          <ArrowLeft className="w-4 h-4 text-amber-400" />
-          {activeSection ? 'Wszystkie ustawienia' : 'Powrót'}
+          <ArrowLeft className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
+          <span>
+            {activeSection
+              ? isEn
+                ? 'Settings'
+                : 'Ustawienia'
+              : isEn
+              ? 'Back'
+              : 'Powrót'}
+          </span>
         </button>
 
-        <h2 className="text-sm sm:text-base font-bold text-white flex items-center gap-1.5 truncate">
-          <Settings className="w-4 h-4 text-amber-400 shrink-0" />
+        <h2 className="text-sm font-bold text-white flex items-center gap-1.5 truncate">
+          <Settings className="w-4 h-4 text-zinc-300 shrink-0" />
           <span className="truncate">{currentSectionTitle}</span>
         </h2>
       </div>
 
       {toastMsg && (
-        <div className="bg-emerald-950/60 border border-emerald-700 text-emerald-300 text-xs rounded-xl p-3 flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
+        <div className="bg-zinc-900 border border-zinc-700 text-zinc-100 text-xs rounded-xl p-3 flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
           <span>{toastMsg}</span>
         </div>
       )}
@@ -323,7 +442,6 @@ export function SettingsView({
         </div>
       )}
 
-      {/* --- EKRAN GŁÓWNY USTAWIEŃ: PIONOWE KAFELKI --- */}
       {activeSection === null && (
         <div className="space-y-2.5">
           {menuCards.map((card) => (
@@ -334,7 +452,7 @@ export function SettingsView({
               className="w-full text-left bg-zinc-900 hover:bg-zinc-800/80 border border-zinc-800 rounded-2xl p-4 flex items-center justify-between gap-3 transition"
             >
               <div className="flex items-center gap-3.5 min-w-0">
-                <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/25 flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-xl bg-zinc-950 border border-zinc-800 flex items-center justify-center shrink-0">
                   {card.icon}
                 </div>
                 <div className="min-w-0">
@@ -350,19 +468,18 @@ export function SettingsView({
         </div>
       )}
 
-      {/* --- PODWIDOK 1: MAKRO --- */}
       {activeSection === 'macros' && (
         <form
           onSubmit={handleSaveGoal}
           className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3"
         >
           <div className="flex items-center justify-between flex-wrap gap-2">
-            <h3 className="text-sm font-bold text-amber-400 flex items-center gap-1.5">
-              <Target className="w-4 h-4" />
-              Dzienny cel makroskładników
+            <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
+              <Target className="w-4 h-4 text-zinc-300" />
+              {isEn ? 'Daily macro goal' : 'Dzienny cel makroskładników'}
             </h3>
             <div className="flex items-center gap-1.5 text-xs">
-              <span className="text-zinc-400">Od dnia:</span>
+              <span className="text-zinc-400">{isEn ? 'From:' : 'Od dnia:'}</span>
               <input
                 type="date"
                 value={goalForm.effectiveFrom}
@@ -376,7 +493,9 @@ export function SettingsView({
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             <div>
-              <label className="block text-xs text-zinc-400 mb-1">Kalorie (kcal)</label>
+              <label className="block text-xs text-zinc-400 mb-1">
+                {isEn ? 'Calories (kcal)' : 'Kalorie (kcal)'}
+              </label>
               <input
                 type="number"
                 value={goalForm.targetCalories}
@@ -387,7 +506,9 @@ export function SettingsView({
               />
             </div>
             <div>
-              <label className="block text-xs text-zinc-400 mb-1">Białko (g)</label>
+              <label className="block text-xs text-zinc-400 mb-1">
+                {isEn ? 'Protein (g)' : 'Białko (g)'}
+              </label>
               <input
                 type="number"
                 value={goalForm.targetProtein}
@@ -398,7 +519,9 @@ export function SettingsView({
               />
             </div>
             <div>
-              <label className="block text-xs text-zinc-400 mb-1">Węgle (g)</label>
+              <label className="block text-xs text-zinc-400 mb-1">
+                {isEn ? 'Carbs (g)' : 'Węgle (g)'}
+              </label>
               <input
                 type="number"
                 value={goalForm.targetCarbs}
@@ -409,7 +532,9 @@ export function SettingsView({
               />
             </div>
             <div>
-              <label className="block text-xs text-zinc-400 mb-1">Tłuszcze (g)</label>
+              <label className="block text-xs text-zinc-400 mb-1">
+                {isEn ? 'Fat (g)' : 'Tłuszcze (g)'}
+              </label>
               <input
                 type="number"
                 value={goalForm.targetFat}
@@ -424,25 +549,25 @@ export function SettingsView({
           <div className="flex justify-end pt-1">
             <button
               type="submit"
-              className="bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs px-4 py-2 rounded-xl"
+              className="bg-zinc-200 hover:bg-white text-zinc-950 font-bold text-xs px-4 py-2 rounded-xl transition"
             >
-              Zapisz cele makro
+              {isEn ? 'Save macro goals' : 'Zapisz cele makro'}
             </button>
           </div>
         </form>
       )}
 
-      {/* --- PODWIDOK 2: POSIŁKI --- */}
       {activeSection === 'meals' && (
         <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3">
           <div>
-            <h3 className="text-sm font-bold text-amber-400 flex items-center gap-1.5">
-              <Utensils className="w-4 h-4" />
-              Posiłki w zakładce „Jadłospis”
+            <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
+              <Utensils className="w-4 h-4 text-zinc-300" />
+              {isEn ? 'Meal slots in Meal Plan' : 'Posiłki w zakładce „Jadłospis”'}
             </h3>
             <p className="text-xs text-zinc-400 mt-1">
-              Wybierz, które pory dnia mają być widoczne, ustaw ich kolejność lub dodaj własne
-              (np. Drugie śniadanie, Przedtreningowy).
+              {isEn
+                ? 'Choose which meals are visible, reorder them or add custom slots.'
+                : 'Wybierz, które pory dnia mają być widoczne, ustaw ich kolejność lub dodaj własne (np. Drugie śniadanie, Przedtreningowy).'}
             </p>
           </div>
 
@@ -457,14 +582,14 @@ export function SettingsView({
                     type="checkbox"
                     checked={slot.enabled}
                     onChange={() => toggleSlot(slot.id)}
-                    className="w-4 h-4 accent-amber-500 rounded"
+                    className="w-4 h-4 accent-zinc-200 rounded"
                   />
                   <span
                     className={`text-xs font-semibold ${
                       slot.enabled ? 'text-white' : 'text-zinc-500 line-through'
                     }`}
                   >
-                    {slot.name}
+                    {translateDefaultSlotName(slot)}
                   </span>
                 </label>
 
@@ -474,7 +599,7 @@ export function SettingsView({
                     disabled={idx === 0}
                     onClick={() => moveSlot(idx, -1)}
                     className="p-1.5 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-30 rounded-lg text-zinc-300"
-                    title="Przesuń wyżej"
+                    title={isEn ? 'Move up' : 'Przesuń wyżej'}
                   >
                     <ArrowUp className="w-3.5 h-3.5" />
                   </button>
@@ -483,7 +608,7 @@ export function SettingsView({
                     disabled={idx === mealSlots.length - 1}
                     onClick={() => moveSlot(idx, 1)}
                     className="p-1.5 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-30 rounded-lg text-zinc-300"
-                    title="Przesuń niżej"
+                    title={isEn ? 'Move down' : 'Przesuń niżej'}
                   >
                     <ArrowDown className="w-3.5 h-3.5" />
                   </button>
@@ -492,7 +617,7 @@ export function SettingsView({
                       type="button"
                       onClick={() => removeCustomSlot(slot.id)}
                       className="p-1.5 text-zinc-500 hover:text-red-400 rounded-lg"
-                      title="Usuń sekcję"
+                      title={isEn ? 'Remove slot' : 'Usuń sekcję'}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -507,27 +632,70 @@ export function SettingsView({
               type="text"
               value={newSlotName}
               onChange={(e) => setNewSlotName(e.target.value)}
-              placeholder="Nazwa nowego posiłku (np. Lunch)"
+              placeholder={
+                isEn
+                  ? 'New meal slot name (e.g. Pre-workout)'
+                  : 'Nazwa nowego posiłku (np. Przedtreningowy)'
+              }
               className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white"
             />
             <button
               type="submit"
-              className="inline-flex items-center gap-1 bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs px-3.5 py-2 rounded-xl"
+              className="inline-flex items-center gap-1 bg-zinc-200 hover:bg-white text-zinc-950 font-bold text-xs px-3.5 py-2 rounded-xl transition"
             >
               <Plus className="w-4 h-4" />
-              Dodaj
+              {isEn ? 'Add' : 'Dodaj'}
             </button>
           </form>
         </div>
       )}
 
-      {/* --- PODWIDOK 3: WYGLĄD --- */}
       {activeSection === 'appearance' && (
         <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-5">
           <div>
-            <h3 className="text-sm font-bold text-amber-400">Motyw aplikacji</h3>
+            <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
+              <Globe className="w-4 h-4 text-zinc-300" />
+              {isEn ? 'Interface language' : 'Język interfejsu'}
+            </h3>
+            <p className="text-xs text-zinc-400 mt-0.5">
+              {isEn
+                ? 'Choose Polish or English for the interface.'
+                : 'Wybierz polski lub angielski język interfejsu.'}
+            </p>
+            <div className="grid grid-cols-2 gap-2 mt-2.5">
+              <button
+                type="button"
+                onClick={() => setLang('pl')}
+                className={`py-2.5 rounded-xl text-xs font-bold border transition ${
+                  lang === 'pl'
+                    ? 'bg-zinc-200 text-zinc-950 border-zinc-200'
+                    : 'bg-zinc-950 text-zinc-300 border-zinc-800 hover:text-white'
+                }`}
+              >
+                Polski (PL)
+              </button>
+              <button
+                type="button"
+                onClick={() => setLang('en')}
+                className={`py-2.5 rounded-xl text-xs font-bold border transition ${
+                  lang === 'en'
+                    ? 'bg-zinc-200 text-zinc-950 border-zinc-200'
+                    : 'bg-zinc-950 text-zinc-300 border-zinc-800 hover:text-white'
+                }`}
+              >
+                English (EN)
+              </button>
+            </div>
+          </div>
+
+          <div className="pt-4 border-t border-zinc-800">
+            <h3 className="text-sm font-bold text-white">
+              {isEn ? 'App theme' : 'Motyw aplikacji'}
+            </h3>
             <p className="text-xs text-zinc-400">
-              Wybierz ciemny lub jasny tryb interfejsu.
+              {isEn
+                ? 'Choose dark or light mode.'
+                : 'Wybierz ciemny lub jasny tryb interfejsu.'}
             </p>
             <div className="grid grid-cols-2 gap-2 mt-2.5">
               <button
@@ -535,36 +703,36 @@ export function SettingsView({
                 onClick={() => updateAppearance({ ...appearance, theme: 'dark' })}
                 className={`flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-bold border transition ${
                   appearance.theme === 'dark'
-                    ? 'bg-amber-500 text-zinc-950 border-amber-500'
+                    ? 'bg-zinc-200 text-zinc-950 border-zinc-200'
                     : 'bg-zinc-950 text-zinc-300 border-zinc-800'
                 }`}
               >
                 <Moon className="w-4 h-4" />
-                Ciemny
+                {isEn ? 'Dark' : 'Ciemny'}
               </button>
               <button
                 type="button"
                 onClick={() => updateAppearance({ ...appearance, theme: 'light' })}
                 className={`flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-bold border transition ${
                   appearance.theme === 'light'
-                    ? 'bg-amber-500 text-zinc-950 border-amber-500'
+                    ? 'bg-zinc-200 text-zinc-950 border-zinc-200'
                     : 'bg-zinc-950 text-zinc-300 border-zinc-800'
                 }`}
               >
                 <Sun className="w-4 h-4" />
-                Jasny
+                {isEn ? 'Light' : 'Jasny'}
               </button>
             </div>
           </div>
 
           <div className="pt-4 border-t border-zinc-800 space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-amber-400 flex items-center gap-1.5">
-                <Type className="w-4 h-4" />
-                Rozmiar tekstu
+              <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
+                <Type className="w-4 h-4 text-zinc-300" />
+                {isEn ? 'Text size' : 'Rozmiar tekstu'}
               </h3>
               <span className="text-xs font-semibold text-zinc-200 bg-zinc-950 border border-zinc-800 px-2.5 py-1 rounded-lg">
-                {FONT_SCALE_STEPS[currentFontIndex].label}
+                {fontScaleSteps[currentFontIndex].label}
               </span>
             </div>
 
@@ -573,27 +741,27 @@ export function SettingsView({
               <input
                 type="range"
                 min={0}
-                max={FONT_SCALE_STEPS.length - 1}
+                max={fontScaleSteps.length - 1}
                 step={1}
                 value={currentFontIndex}
                 onChange={(e) => {
                   const idx = Number(e.target.value);
                   updateAppearance({
                     ...appearance,
-                    fontScale: FONT_SCALE_STEPS[idx].id,
+                    fontScale: fontScaleSteps[idx].id,
                   });
                 }}
-                className="w-full accent-amber-500 cursor-pointer h-2 bg-zinc-800 rounded-lg"
+                className="w-full accent-zinc-200 cursor-pointer h-2 bg-zinc-800 rounded-lg"
               />
               <span className="text-lg font-bold text-white">A</span>
             </div>
 
             <div className="flex justify-between text-[11px] text-zinc-500 px-1">
-              {FONT_SCALE_STEPS.map((step) => (
+              {fontScaleSteps.map((step) => (
                 <span
                   key={step.id}
                   className={
-                    step.id === appearance.fontScale ? 'text-amber-400 font-semibold' : ''
+                    step.id === appearance.fontScale ? 'text-zinc-200 font-semibold' : ''
                   }
                 >
                   {step.label}
@@ -605,11 +773,13 @@ export function SettingsView({
           <div className="pt-4 border-t border-zinc-800 flex items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
-                <Bold className="w-4 h-4 text-amber-400" />
-                Pogrubienie tekstu
+                <Bold className="w-4 h-4 text-zinc-300" />
+                {isEn ? 'Bold text' : 'Pogrubienie tekstu'}
               </h3>
               <p className="text-xs text-zinc-400">
-                Wzmacnia grubość czcionek w interfejsie.
+                {isEn
+                  ? 'Increases font weight across the interface.'
+                  : 'Wzmacnia grubość czcionek w interfejsie.'}
               </p>
             </div>
             <input
@@ -618,41 +788,44 @@ export function SettingsView({
               onChange={(e) =>
                 updateAppearance({ ...appearance, boldText: e.target.checked })
               }
-              className="w-5 h-5 accent-amber-500 rounded shrink-0"
+              className="w-5 h-5 accent-zinc-200 rounded shrink-0"
             />
           </div>
         </div>
       )}
 
-      {/* --- PODWIDOK 4: DŹWIĘK I WIBRACJE --- */}
       {activeSection === 'sound' && (
         <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-4">
           <div className="flex items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
-                <Volume2 className="w-4 h-4 text-amber-400" />
-                Dźwięk końca przerwy
+                <Volume2 className="w-4 h-4 text-zinc-300" />
+                {isEn ? 'Rest finished sound' : 'Dźwięk końca przerwy'}
               </h3>
               <p className="text-xs text-zinc-400">
-                Odtwarza dzwonek po odliczeniu czasu przerwy między seriami.
+                {isEn
+                  ? 'Plays a chime when rest countdown finishes.'
+                  : 'Odtwarza dzwonek po odliczeniu czasu przerwy między seriami.'}
               </p>
             </div>
             <input
               type="checkbox"
               checked={sound.soundEnabled}
               onChange={(e) => updateSound({ ...sound, soundEnabled: e.target.checked })}
-              className="w-5 h-5 accent-amber-500 rounded shrink-0"
+              className="w-5 h-5 accent-zinc-200 rounded shrink-0"
             />
           </div>
 
           <div className="pt-3 border-t border-zinc-800 flex items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
-                <Smartphone className="w-4 h-4 text-amber-400" />
-                Wibracje na telefonie
+                <Smartphone className="w-4 h-4 text-zinc-300" />
+                {isEn ? 'Phone vibration' : 'Wibracje na telefonie'}
               </h3>
               <p className="text-xs text-zinc-400">
-                Wibruje po zakończeniu przerwy (działa w przeglądarce na Androidzie).
+                {isEn
+                  ? 'Vibrates when rest finishes (works on Android browsers).'
+                  : 'Wibruje po zakończeniu przerwy (działa w przeglądarce na Androidzie).'}
               </p>
             </div>
             <input
@@ -661,13 +834,12 @@ export function SettingsView({
               onChange={(e) =>
                 updateSound({ ...sound, vibrationEnabled: e.target.checked })
               }
-              className="w-5 h-5 accent-amber-500 rounded shrink-0"
+              className="w-5 h-5 accent-zinc-200 rounded shrink-0"
             />
           </div>
         </div>
       )}
 
-      {/* --- PODWIDOK 5: KLUCZE API I CZYSZCZENIE DANYCH --- */}
       {activeSection === 'data' && (
         <div className="space-y-4">
           <form
@@ -675,19 +847,20 @@ export function SettingsView({
             className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3"
           >
             <div>
-              <h3 className="text-sm font-bold text-amber-400 flex items-center gap-1.5">
-                <KeyRound className="w-4 h-4" />
-                Klucze API (Groq oraz Tavily)
+              <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
+                <KeyRound className="w-4 h-4 text-zinc-300" />
+                {isEn ? 'API keys (Groq & Tavily)' : 'Klucze API (Groq oraz Tavily)'}
               </h3>
               <p className="text-xs text-zinc-400 mt-0.5">
-                Klucze zapisują się wyłącznie lokalnie w Twojej przeglądarce. Jeśli
-                zostawisz puste, aplikacja użyje kluczy z backendu.
+                {isEn
+                  ? 'Keys are stored locally in your browser. Leave blank to use backend keys.'
+                  : 'Klucze zapisują się wyłącznie lokalnie w Twojej przeglądarce. Jeśli zostawisz puste, aplikacja użyje kluczy z backendu.'}
               </p>
             </div>
 
             <div className="space-y-2.5 text-xs">
               <div>
-                <label className="block text-zinc-400 mb-1">Klucz API Groq (gsk_...)</label>
+                <label className="block text-zinc-400 mb-1">Groq API Key (gsk_...)</label>
                 <div className="flex gap-1.5">
                   <input
                     type={showGroq ? 'text' : 'password'}
@@ -695,7 +868,11 @@ export function SettingsView({
                     onChange={(e) =>
                       setApiKeys({ ...apiKeys, groqApiKey: e.target.value })
                     }
-                    placeholder="Wklej klucz Groq lub zostaw puste..."
+                    placeholder={
+                      isEn
+                        ? 'Paste Groq key or leave empty...'
+                        : 'Wklej klucz Groq lub zostaw puste...'
+                    }
                     className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-white"
                   />
                   <button
@@ -709,7 +886,7 @@ export function SettingsView({
               </div>
 
               <div>
-                <label className="block text-zinc-400 mb-1">Klucz API Tavily (tvly-...)</label>
+                <label className="block text-zinc-400 mb-1">Tavily API Key (tvly-...)</label>
                 <div className="flex gap-1.5">
                   <input
                     type={showTavily ? 'text' : 'password'}
@@ -717,7 +894,11 @@ export function SettingsView({
                     onChange={(e) =>
                       setApiKeys({ ...apiKeys, tavilyApiKey: e.target.value })
                     }
-                    placeholder="Wklej klucz Tavily lub zostaw puste..."
+                    placeholder={
+                      isEn
+                        ? 'Paste Tavily key or leave empty...'
+                        : 'Wklej klucz Tavily lub zostaw puste...'
+                    }
                     className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-white"
                   />
                   <button
@@ -737,22 +918,67 @@ export function SettingsView({
 
             <button
               type="submit"
-              className="w-full inline-flex items-center justify-center gap-2 bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs py-2.5 rounded-xl transition"
+              className="w-full inline-flex items-center justify-center gap-2 bg-zinc-200 hover:bg-white text-zinc-950 font-bold text-xs py-2.5 rounded-xl transition"
             >
               <Save className="w-4 h-4" />
-              Zapisz klucze API
+              {isEn ? 'Save API keys' : 'Zapisz klucze API'}
             </button>
           </form>
 
-          {/* 3 przyciski czyszczenia danych (po 1 dla każdej głównej zakładki) */}
+          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3">
+            <div>
+              <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
+                <Database className="w-4 h-4 text-zinc-300" />
+                {isEn ? 'Database backup (JSON)' : 'Kopia zapasowa bazy danych (JSON)'}
+              </h3>
+              <p className="text-xs text-zinc-400 mt-0.5">
+                {isEn
+                  ? 'Export or restore all macro goals, recipes, meal logs, workouts and fridge items.'
+                  : 'Zapisz do pliku lub przywróć wszystkie cele makro, przepisy, jadłospis, treningi oraz zawartość lodówki.'}
+              </p>
+            </div>
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="application/json,.json"
+              onChange={handleImportJsonFile}
+              className="hidden"
+            />
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={backupBusy}
+                onClick={handleExportJson}
+                className="flex items-center justify-center gap-2 bg-zinc-200 hover:bg-white text-zinc-950 font-bold text-xs py-2.5 px-3 rounded-xl transition disabled:opacity-50"
+              >
+                <Download className="w-4 h-4" />
+                {isEn ? 'Export JSON' : 'Eksportuj JSON'}
+              </button>
+
+              <button
+                type="button"
+                disabled={backupBusy}
+                onClick={() => fileInputRef.current?.click()}
+                className="flex items-center justify-center gap-2 bg-zinc-950 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 font-bold text-xs py-2.5 px-3 rounded-xl transition disabled:opacity-50"
+              >
+                <Upload className="w-4 h-4 text-zinc-300" />
+                {isEn ? 'Import JSON' : 'Importuj JSON'}
+              </button>
+            </div>
+          </div>
+
           <div className="bg-zinc-900 border border-red-900/50 rounded-2xl p-4 space-y-3">
             <div>
               <h3 className="text-sm font-bold text-red-400 flex items-center gap-1.5">
                 <Database className="w-4 h-4" />
-                Czyszczenie danych zakładek
+                {isEn ? 'Clear tab data' : 'Czyszczenie danych zakładek'}
               </h3>
               <p className="text-xs text-zinc-400 mt-0.5">
-                Trwałe usunięcie wszystkich danych z wybranej zakładki aplikacji.
+                {isEn
+                  ? 'Permanently delete all records from the selected tab.'
+                  : 'Trwałe usunięcie wszystkich danych z wybranej zakładki aplikacji.'}
               </p>
             </div>
 
@@ -762,16 +988,19 @@ export function SettingsView({
                 onClick={() =>
                   setConfirmClear({
                     key: 'recipes',
-                    title: 'Wyczyścić zakładkę „Przepisy”?',
-                    description:
-                      'Wszystkie zapisane potrawy i ich składniki zostaną trwale usunięte.',
+                    title: isEn
+                      ? 'Clear "Recipes" tab?'
+                      : 'Wyczyścić zakładkę „Przepisy”?',
+                    description: isEn
+                      ? 'All saved dishes and ingredients will be permanently deleted.'
+                      : 'Wszystkie zapisane potrawy i ich składniki zostaną trwale usunięte.',
                   })
                 }
                 className="w-full flex items-center justify-between bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-300 font-semibold text-xs py-3 px-3.5 rounded-xl transition"
               >
                 <span className="flex items-center gap-2">
                   <ChefHat className="w-4 h-4 text-red-400" />
-                  Wyczyść Przepisy
+                  {isEn ? 'Clear Recipes' : 'Wyczyść Przepisy'}
                 </span>
                 <Trash2 className="w-4 h-4 text-red-400" />
               </button>
@@ -781,16 +1010,19 @@ export function SettingsView({
                 onClick={() =>
                   setConfirmClear({
                     key: 'meal-logs',
-                    title: 'Wyczyścić zakładkę „Jadłospis”?',
-                    description:
-                      'Wszystkie zapisane posiłki, kalorie i historia dni zostaną trwale usunięte.',
+                    title: isEn
+                      ? 'Clear "Meal Plan" tab?'
+                      : 'Wyczyścić zakładkę „Jadłospis”?',
+                    description: isEn
+                      ? 'All logged meals, calories and daily history will be permanently deleted.'
+                      : 'Wszystkie zapisane posiłki, kalorie i historia dni zostaną trwale usunięte.',
                   })
                 }
                 className="w-full flex items-center justify-between bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-300 font-semibold text-xs py-3 px-3.5 rounded-xl transition"
               >
                 <span className="flex items-center gap-2">
                   <Utensils className="w-4 h-4 text-red-400" />
-                  Wyczyść Jadłospis
+                  {isEn ? 'Clear Meal Plan' : 'Wyczyść Jadłospis'}
                 </span>
                 <Trash2 className="w-4 h-4 text-red-400" />
               </button>
@@ -800,16 +1032,19 @@ export function SettingsView({
                 onClick={() =>
                   setConfirmClear({
                     key: 'workouts',
-                    title: 'Wyczyścić zakładkę „Trening”?',
-                    description:
-                      'Wszystkie plany treningowe, wykonane sesje oraz serie w historii zostaną trwale usunięte.',
+                    title: isEn
+                      ? 'Clear "Workout" tab?'
+                      : 'Wyczyścić zakładkę „Trening”?',
+                    description: isEn
+                      ? 'All workout plans, sessions and logged sets will be permanently deleted.'
+                      : 'Wszystkie plany treningowe, wykonane sesje oraz serie w historii zostaną trwale usunięte.',
                   })
                 }
                 className="w-full flex items-center justify-between bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-300 font-semibold text-xs py-3 px-3.5 rounded-xl transition"
               >
                 <span className="flex items-center gap-2">
                   <Dumbbell className="w-4 h-4 text-red-400" />
-                  Wyczyść Trening
+                  {isEn ? 'Clear Workout' : 'Wyczyść Trening'}
                 </span>
                 <Trash2 className="w-4 h-4 text-red-400" />
               </button>
@@ -818,7 +1053,6 @@ export function SettingsView({
         </div>
       )}
 
-      {/* Wycentrowane okno modalne ostrzeżenia przed czyszczeniem danych */}
       {confirmClear && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-zinc-900 border border-red-600/60 rounded-2xl p-5 max-w-sm w-full shadow-2xl space-y-4">
@@ -836,7 +1070,7 @@ export function SettingsView({
                 onClick={() => setConfirmClear(null)}
                 className="px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold rounded-xl"
               >
-                Anuluj
+                {isEn ? 'Cancel' : 'Anuluj'}
               </button>
               <button
                 type="button"
@@ -844,7 +1078,13 @@ export function SettingsView({
                 onClick={executeClearData}
                 className="px-4 py-2 bg-red-600 hover:bg-red-500 text-white text-xs font-bold rounded-xl"
               >
-                {clearing ? 'Usuwanie...' : 'Tak, wyczyść trwale'}
+                {clearing
+                  ? isEn
+                    ? 'Deleting...'
+                    : 'Usuwanie...'
+                  : isEn
+                  ? 'Yes, clear permanently'
+                  : 'Tak, wyczyść trwale'}
               </button>
             </div>
           </div>
