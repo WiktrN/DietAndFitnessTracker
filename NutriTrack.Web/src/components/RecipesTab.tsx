@@ -1,25 +1,30 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  ChefHat,
   Plus,
   Trash2,
-  ChevronDown,
-  ChevronUp,
-  BookOpen,
-  CalendarPlus,
-  X,
-  Pencil,
   Sparkles,
   Loader2,
+  ChevronDown,
+  ChevronUp,
+  Pencil,
+  FileText,
+  Calculator,
+  Users,
+  Tag,
   ArrowUp,
   ArrowDown,
-  AlertTriangle,
+  SlidersHorizontal,
+  FolderCog,
+  Eye,
+  EyeOff,
+  FolderPlus,
 } from 'lucide-react';
 import { api } from '../services/api';
+import { translations, useLanguage } from '../utils/i18n';
 import type { MealSlotConfig } from './SettingsView';
 import type { RecipeResponse } from '../types/api';
 
-const PRESET_RECIPE_CATEGORIES = [
+const DEFAULT_CATEGORIES = [
   'Śniadania',
   'Obiady',
   'Kolacje',
@@ -27,63 +32,234 @@ const PRESET_RECIPE_CATEGORIES = [
   'Przekąski',
 ];
 
+const INGREDIENT_UNITS = [
+  'g',
+  'ml',
+  'szt.',
+  'łyżka',
+  'łyżeczka',
+  'szklanka',
+  'miarka',
+] as const;
+
+const STORAGE_KEYS = {
+  RECIPE_ORDER: 'nutritrack_recipe_order',
+  HIDDEN_CATEGORIES: 'nutritrack_hidden_recipe_categories',
+  CUSTOM_CATEGORIES: 'nutritrack_custom_recipe_categories',
+};
+
+const MAX_INSTRUCTIONS_LENGTH = 6000;
+
+interface DraftIngredient {
+  name: string;
+  sectionName: string;
+  amount: number;
+  unit: string;
+  calories: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+}
+
+interface IngredientSectionGroup {
+  id: string;
+  title: string;
+  items: DraftIngredient[];
+}
+
 interface RecipesTabProps {
   selectedDate: string;
   mealSlots: MealSlotConfig[];
   onMealLogged: () => void;
 }
 
+function createEmptyIngredient(sectionName = 'Składniki'): DraftIngredient {
+  return {
+    name: '',
+    sectionName,
+    amount: 100,
+    unit: 'g',
+    calories: 0,
+    protein: 0,
+    carbs: 0,
+    fat: 0,
+  };
+}
+
+function createSectionId(): string {
+  return `sec_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
 export function RecipesTab({ selectedDate, mealSlots, onMealLogged }: RecipesTabProps) {
+  const [lang] = useLanguage();
+  const isEn = lang === 'en';
+  const t = translations[lang];
+
+  const mP = isEn ? 'P' : 'B';
+  const mC = isEn ? 'C' : 'W';
+  const mF = isEn ? 'F' : 'T';
+
+  const translateCategory = (cat: string) => {
+    if (!isEn) return cat;
+    const lower = cat.toLowerCase();
+    if (lower === 'wszystkie') return 'All';
+    if (lower === 'śniadania') return 'Breakfasts';
+    if (lower === 'obiady') return 'Lunches';
+    if (lower === 'kolacje') return 'Dinners';
+    if (lower === 'wyroby słodkie') return 'Sweet treats';
+    if (lower === 'przekąski') return 'Snacks';
+    return cat;
+  };
+
+  const translateUnit = (u: string) => {
+    if (!isEn) return u;
+    if (u === 'szt.') return 'pcs';
+    if (u === 'łyżka') return 'tbsp';
+    if (u === 'łyżeczka') return 'tsp';
+    if (u === 'szklanka') return 'cup';
+    if (u === 'miarka') return 'scoop';
+    return u;
+  };
+
+  const translateSlotName = (slot: MealSlotConfig) => {
+    if (!isEn) return slot.name.charAt(0).toUpperCase() + slot.name.slice(1);
+    const lower = slot.name.toLowerCase();
+    if (slot.id === 'sniadanie' || lower === 'śniadanie') return 'Breakfast';
+    if (slot.id === 'obiad' || lower === 'obiad') return 'Lunch';
+    if (slot.id === 'kolacja' || lower === 'kolacja') return 'Dinner';
+    if (slot.id === 'przekaska' || lower === 'przekąska') return 'Snack';
+    return slot.name;
+  };
+
   const [recipes, setRecipes] = useState<RecipeResponse[]>([]);
+  const [recipeOrderIds, setRecipeOrderIds] = useState<number[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.RECIPE_ORDER);
+      return saved ? (JSON.parse(saved) as number[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [hiddenCategories, setHiddenCategories] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.HIDDEN_CATEGORIES);
+      return saved ? (JSON.parse(saved) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [customCategories, setCustomCategories] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.CUSTOM_CATEGORIES);
+      return saved ? (JSON.parse(saved) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [activeCategory, setActiveCategory] = useState<string>('Wszystkie');
+  const [showManageCategories, setShowManageCategories] = useState(false);
+  const [manageOrderMode, setManageOrderMode] = useState(false);
+  const [expandedRecipeIds, setExpandedRecipeIds] = useState<Record<number, boolean>>({});
+
+  const [showNewCategoryInput, setShowNewCategoryInput] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [successMsg, setSuccessMsg] = useState<string | null>(null);
-
-  const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<string>('Wszystkie');
-  const [expandedRecipeId, setExpandedRecipeId] = useState<number | null>(null);
-
-  // Zarządzanie listą przepisów + wycentrowany modal potwierdzenia usunięcia
-  const [manageListMode, setManageListMode] = useState(false);
-  const [confirmDeleteRecipe, setConfirmDeleteRecipe] = useState<RecipeResponse | null>(null);
-
-  // Panel dodawania przepisu do dziennika
-  const [loggingRecipe, setLoggingRecipe] = useState<RecipeResponse | null>(null);
-  const [weightOnPlate, setWeightOnPlate] = useState<number>(300);
-  const [logMealCategory, setLogMealCategory] = useState<string>('Obiad');
-  const [customGrams, setCustomGrams] = useState<Record<number, number>>({});
-
-  // Kreator i edytor zawartości przepisu
-  const [showForm, setShowForm] = useState(false);
+  const [showCreateForm, setShowCreateForm] = useState(false);
   const [editingRecipeId, setEditingRecipeId] = useState<number | null>(null);
-  const [recipeFormError, setRecipeFormError] = useState<string | null>(null);
-  const [aiEstimating, setAiEstimating] = useState(false);
+  const [estimatingIngredients, setEstimatingIngredients] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [showCategoryBox, setShowCategoryBox] = useState(false);
+  const [showDescriptionBox, setShowDescriptionBox] = useState(false);
+  const [showServingsBox, setShowServingsBox] = useState(false);
+  const [showManualMacroBox, setShowManualMacroBox] = useState(false);
 
   const [name, setName] = useState('');
-  const [recipeCategory, setRecipeCategory] = useState('Obiady');
-  const [customCategoryInput, setCustomCategoryInput] = useState('');
-  const [useCustomCategory, setUseCustomCategory] = useState(false);
+  const [category, setCategory] = useState('Obiady');
   const [servings, setServings] = useState(1);
   const [instructions, setInstructions] = useState('');
-  const [ingredients, setIngredients] = useState([
+  const [sections, setSections] = useState<IngredientSectionGroup[]>([
     {
-      sectionName: 'Składniki główne',
-      name: '',
-      amountInGrams: 100,
-      calories: 0,
-      protein: 0,
-      carbs: 0,
-      fat: 0,
+      id: createSectionId(),
+      title: '',
+      items: [createEmptyIngredient('Składniki')],
     },
   ]);
+
+  const [loggingRecipeId, setLoggingRecipeId] = useState<number | null>(null);
+  const [targetSlot, setTargetSlot] = useState<string>('Obiad');
+  const [logMode, setLogMode] = useState<'portions' | 'grams'>('portions');
+  const [targetPortions, setTargetPortions] = useState<number>(1);
+  const [targetPlateGrams, setTargetPlateGrams] = useState<number>(250);
+
+  const enabledSlots = useMemo(() => mealSlots.filter((s) => s.enabled), [mealSlots]);
+
+  const allDefinedCategories = useMemo(() => {
+    const fromRecipes = recipes.map((r) => r.category).filter(Boolean);
+    return Array.from(new Set([...DEFAULT_CATEGORIES, ...customCategories, ...fromRecipes]));
+  }, [recipes, customCategories]);
+
+  const visibleCategories = useMemo(() => {
+    const hiddenLower = new Set(hiddenCategories.map((c) => c.toLowerCase()));
+    return allDefinedCategories.filter((c) => !hiddenLower.has(c.toLowerCase()));
+  }, [allDefinedCategories, hiddenCategories]);
+
+  const saveHiddenCategories = (next: string[]) => {
+    setHiddenCategories(next);
+    localStorage.setItem(STORAGE_KEYS.HIDDEN_CATEGORIES, JSON.stringify(next));
+    if (
+      activeCategory !== 'Wszystkie' &&
+      next.some((c) => c.toLowerCase() === activeCategory.toLowerCase())
+    ) {
+      setActiveCategory('Wszystkie');
+    }
+  };
+
+  const saveCustomCategories = (next: string[]) => {
+    setCustomCategories(next);
+    localStorage.setItem(STORAGE_KEYS.CUSTOM_CATEGORIES, JSON.stringify(next));
+  };
+
+  const toggleCategoryVisibility = (cat: string) => {
+    const exists = hiddenCategories.some((c) => c.toLowerCase() === cat.toLowerCase());
+    if (exists) {
+      saveHiddenCategories(
+        hiddenCategories.filter((c) => c.toLowerCase() !== cat.toLowerCase())
+      );
+    } else {
+      saveHiddenCategories([...hiddenCategories, cat]);
+    }
+  };
+
+  const removeCustomCategory = (cat: string) => {
+    saveCustomCategories(
+      customCategories.filter((c) => c.toLowerCase() !== cat.toLowerCase())
+    );
+    saveHiddenCategories(
+      hiddenCategories.filter((c) => c.toLowerCase() !== cat.toLowerCase())
+    );
+    if (activeCategory.toLowerCase() === cat.toLowerCase()) {
+      setActiveCategory('Wszystkie');
+    }
+  };
 
   const loadRecipes = async () => {
     try {
       setLoading(true);
-      setError(null);
       const data = await api.getRecipes();
       setRecipes(data);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Nie udało się pobrać przepisów.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : isEn
+          ? 'Failed to fetch recipes.'
+          : 'Nie udało się pobrać przepisów.'
+      );
     } finally {
       setLoading(false);
     }
@@ -93,922 +269,1297 @@ export function RecipesTab({ selectedDate, mealSlots, onMealLogged }: RecipesTab
     loadRecipes();
   }, []);
 
-  const allAvailableCategories = useMemo(() => {
-    const set = new Set<string>(PRESET_RECIPE_CATEGORIES);
-    recipes.forEach((r) => {
-      if (r.category?.trim()) set.add(r.category.trim());
+  const orderedRecipes = useMemo(() => {
+    if (recipeOrderIds.length === 0) return recipes;
+    const indexMap = new Map<number, number>();
+    recipeOrderIds.forEach((id, idx) => indexMap.set(id, idx));
+    return [...recipes].sort((a, b) => {
+      const idxA = indexMap.has(a.id) ? indexMap.get(a.id)! : Number.MAX_SAFE_INTEGER;
+      const idxB = indexMap.has(b.id) ? indexMap.get(b.id)! : Number.MAX_SAFE_INTEGER;
+      return idxA - idxB;
     });
-    return Array.from(set);
-  }, [recipes]);
+  }, [recipes, recipeOrderIds]);
 
   const filteredRecipes = useMemo(() => {
-    if (selectedCategoryFilter === 'Wszystkie') return recipes;
-    return recipes.filter(
-      (r) => (r.category || 'Obiady').toLowerCase() === selectedCategoryFilter.toLowerCase()
+    if (activeCategory === 'Wszystkie') return orderedRecipes;
+    return orderedRecipes.filter(
+      (r) => r.category.toLowerCase() === activeCategory.toLowerCase()
     );
-  }, [recipes, selectedCategoryFilter]);
+  }, [orderedRecipes, activeCategory]);
 
-  const moveRecipe = async (index: number, direction: -1 | 1) => {
-    const targetIndex = index + direction;
-    if (targetIndex < 0 || targetIndex >= recipes.length) return;
+  const moveRecipe = (recipeId: number, direction: -1 | 1) => {
+    const currentFullOrder = orderedRecipes.map((r) => r.id);
+    const visibleIds = filteredRecipes.map((r) => r.id);
+    const visIdx = visibleIds.indexOf(recipeId);
+    const targetVisIdx = visIdx + direction;
+    if (visIdx === -1 || targetVisIdx < 0 || targetVisIdx >= visibleIds.length) return;
 
-    const copy = [...recipes];
-    const [moved] = copy.splice(index, 1);
-    copy.splice(targetIndex, 0, moved);
-    setRecipes(copy);
+    const targetRecipeId = visibleIds[targetVisIdx];
+    const fullIdxA = currentFullOrder.indexOf(recipeId);
+    const fullIdxB = currentFullOrder.indexOf(targetRecipeId);
+    if (fullIdxA === -1 || fullIdxB === -1) return;
 
-    try {
-      await api.reorderRecipes(copy.map((r) => r.id));
-    } catch {
-      await loadRecipes();
-    }
+    const updatedOrder = [...currentFullOrder];
+    [updatedOrder[fullIdxA], updatedOrder[fullIdxB]] = [
+      updatedOrder[fullIdxB],
+      updatedOrder[fullIdxA],
+    ];
+    setRecipeOrderIds(updatedOrder);
+    localStorage.setItem(STORAGE_KEYS.RECIPE_ORDER, JSON.stringify(updatedOrder));
   };
 
-  const handleConfirmDelete = async () => {
-    if (!confirmDeleteRecipe) return;
-    try {
-      await api.deleteRecipe(confirmDeleteRecipe.id);
-      setConfirmDeleteRecipe(null);
-      await loadRecipes();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Nie udało się usunąć przepisu.');
-    }
-  };
+  const liveTotals = useMemo(() => {
+    const allItems = sections.flatMap((sec) => sec.items);
+    const kcal = allItems.reduce((s, i) => s + (Number(i.calories) || 0), 0);
+    const p = allItems.reduce((s, i) => s + (Number(i.protein) || 0), 0);
+    const c = allItems.reduce((s, i) => s + (Number(i.carbs) || 0), 0);
+    const f = allItems.reduce((s, i) => s + (Number(i.fat) || 0), 0);
+    const div = Math.max(1, servings);
+    return {
+      perServingKcal: Math.round(kcal / div),
+      perServingP: Math.round((p / div) * 10) / 10,
+      perServingC: Math.round((c / div) * 10) / 10,
+      perServingF: Math.round((f / div) * 10) / 10,
+    };
+  }, [sections, servings]);
 
-  const openNewForm = () => {
+  const resetForm = () => {
     setEditingRecipeId(null);
-    setRecipeFormError(null);
     setName('');
-    setRecipeCategory('Obiady');
-    setCustomCategoryInput('');
-    setUseCustomCategory(false);
+    setCategory(
+      activeCategory !== 'Wszystkie'
+        ? activeCategory
+        : visibleCategories[0] ?? 'Obiady'
+    );
     setServings(1);
     setInstructions('');
-    setIngredients([
+    setSections([
       {
-        sectionName: 'Składniki główne',
-        name: '',
-        amountInGrams: 100,
-        calories: 0,
-        protein: 0,
-        carbs: 0,
-        fat: 0,
+        id: createSectionId(),
+        title: '',
+        items: [createEmptyIngredient('Składniki')],
       },
     ]);
-    setShowForm(true);
+    setShowCategoryBox(false);
+    setShowDescriptionBox(false);
+    setShowServingsBox(false);
+    setShowManualMacroBox(false);
+    setShowNewCategoryInput(false);
   };
 
-  const openEditForm = (recipe: RecipeResponse) => {
+  const handleOpenNewForm = () => {
+    if (showCreateForm && editingRecipeId === null) {
+      setShowCreateForm(false);
+      return;
+    }
+    resetForm();
+    setShowCreateForm(true);
+  };
+
+  const handleStartEdit = (recipe: RecipeResponse) => {
     setEditingRecipeId(recipe.id);
-    setRecipeFormError(null);
     setName(recipe.name);
-    const cat = recipe.category || 'Obiady';
-    setRecipeCategory(cat);
-    setUseCustomCategory(false);
-    setCustomCategoryInput('');
-    setServings(recipe.servings || 1);
+    setCategory(recipe.category || visibleCategories[0] || 'Obiady');
+    setServings(Math.max(1, recipe.servings || 1));
     setInstructions(recipe.instructions ?? '');
-    setIngredients(
-      recipe.ingredients.map((i) => ({
-        sectionName: i.sectionName || 'Składniki główne',
-        name: i.name,
-        amountInGrams: i.amountInGrams,
-        calories: i.calories,
-        protein: i.protein,
-        carbs: i.carbs,
-        fat: i.fat,
-      }))
-    );
-    setShowForm(true);
+
+    if (recipe.ingredients.length > 0) {
+      const groupedMap = new Map<string, DraftIngredient[]>();
+      recipe.ingredients.forEach((i) => {
+        const rawSec = (i.sectionName ?? '').trim();
+        const key =
+          rawSec && rawSec.toLowerCase() !== 'składniki' && rawSec.toLowerCase() !== 'ingredients'
+            ? rawSec
+            : '';
+        if (!groupedMap.has(key)) {
+          groupedMap.set(key, []);
+        }
+        groupedMap.get(key)!.push({
+          name: i.name,
+          sectionName: key || 'Składniki',
+          amount: i.amountInGrams,
+          unit: 'g',
+          calories: i.calories,
+          protein: i.protein,
+          carbs: i.carbs,
+          fat: i.fat,
+        });
+      });
+
+      const rebuiltSections: IngredientSectionGroup[] = Array.from(groupedMap.entries()).map(
+        ([secTitle, items]) => ({
+          id: createSectionId(),
+          title: secTitle,
+          items,
+        })
+      );
+      setSections(rebuiltSections);
+    } else {
+      setSections([
+        {
+          id: createSectionId(),
+          title: '',
+          items: [createEmptyIngredient('Składniki')],
+        },
+      ]);
+    }
+
+    setShowCategoryBox(false);
+    setShowDescriptionBox(Boolean(recipe.instructions));
+    setShowServingsBox((recipe.servings || 1) > 1);
+    setShowManualMacroBox(false);
+    setShowCreateForm(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleCalculateRecipeWithAi = async () => {
-    const valid = ingredients.filter((i) => i.name.trim() !== '');
-    if (valid.length === 0) {
-      setRecipeFormError('Wpisz nazwę przynajmniej jednego składnika, aby AI mogło policzyć makro.');
+  const handleAddCustomCategory = () => {
+    const trimmed = newCategoryName.trim().slice(0, 30);
+    if (!trimmed) return;
+    const next = Array.from(new Set([...customCategories, trimmed]));
+    saveCustomCategories(next);
+    setCategory(trimmed);
+    setNewCategoryName('');
+    setShowNewCategoryInput(false);
+  };
+
+  const handleEstimateIngredientsWithAi = async () => {
+    const filled = sections.flatMap((s) => s.items).filter((i) => i.name.trim().length > 0);
+    if (filled.length === 0) {
+      setError(
+        isEn
+          ? 'Enter ingredient names and amounts first.'
+          : 'Wpisz najpierw nazwy i ilość składników.'
+      );
       return;
     }
 
-    const queryText = valid
-      .map((i) => `${i.amountInGrams}g ${i.name.trim()}`)
-      .join(', ');
-
     try {
-      setAiEstimating(true);
-      setRecipeFormError(null);
-      const estimated = await api.estimateMealOnly(queryText);
+      setEstimatingIngredients(true);
+      setError(null);
+      const query = filled
+        .map((i) => `${i.amount} ${i.unit} ${i.name.trim()}`)
+        .join(', ');
+      const estimated = await api.estimateMealOnly(query);
 
-      const updated = valid.map((ing, idx) => {
-        const aiMatch = estimated.items[idx];
-        if (!aiMatch) return ing;
-        return {
-          ...ing,
-          calories: aiMatch.calories,
-          protein: aiMatch.protein,
-          carbs: aiMatch.carbs,
-          fat: aiMatch.fat,
-        };
-      });
-
-      setIngredients(updated);
+      if (estimated.items && estimated.items.length > 0) {
+        let aiIdx = 0;
+        const updatedSections = sections.map((sec) => ({
+          ...sec,
+          items: sec.items.map((item) => {
+            if (item.name.trim().length > 0 && aiIdx < estimated.items.length) {
+              const est = estimated.items[aiIdx++];
+              return {
+                ...item,
+                calories: est.calories,
+                protein: est.protein,
+                carbs: est.carbs,
+                fat: est.fat,
+              };
+            }
+            return item;
+          }),
+        }));
+        setSections(updatedSections);
+      }
     } catch (err) {
-      setRecipeFormError(
-        err instanceof Error ? err.message : 'Nie udało się obliczyć makro przez AI.'
+      setError(
+        err instanceof Error
+          ? err.message
+          : isEn
+          ? 'Failed to estimate macros with AI.'
+          : 'Nie udało się wyliczyć makro przez AI.'
       );
     } finally {
-      setAiEstimating(false);
+      setEstimatingIngredients(false);
     }
   };
 
   const handleSaveRecipe = async (e: React.FormEvent) => {
     e.preventDefault();
-    setRecipeFormError(null);
 
-    if (!name.trim()) {
-      setRecipeFormError('Nie można zapisać przepisu bez nazwy — uzupełnij nazwę potrawy.');
-      return;
-    }
+    const flattenedValid = sections.flatMap((sec) => {
+      const resolvedSectionName =
+        sec.title.trim().slice(0, 50) || (isEn ? 'Ingredients' : 'Składniki');
+      return sec.items
+        .filter((i) => i.name.trim().length > 0)
+        .map((i) => ({
+          ...i,
+          sectionName: resolvedSectionName,
+        }));
+    });
 
-    const valid = ingredients.filter((i) => i.name.trim() !== '');
-    if (valid.length === 0) {
-      setRecipeFormError(
-        'Nie można zapisać pustego przepisu — dodaj i uzupełnij przynajmniej jeden składnik.'
+    if (!name.trim() || flattenedValid.length === 0) {
+      setError(
+        isEn
+          ? 'Enter a recipe name and at least one ingredient.'
+          : 'Podaj nazwę przepisu oraz co najmniej jeden składnik.'
       );
       return;
     }
 
-    const finalCategory = useCustomCategory
-      ? customCategoryInput.trim().slice(0, 30) || 'Obiady'
-      : recipeCategory;
-
     const payload = {
-      name: name.trim().slice(0, 60),
-      instructions: instructions.trim().slice(0, 1000) || undefined,
+      name: name.trim().slice(0, 120),
+      category: category.trim() || visibleCategories[0] || 'Obiady',
       servings: Math.min(Math.max(1, servings || 1), 99),
-      category: finalCategory,
-      ingredients: valid.map((ing) => ({
-        sectionName: ing.sectionName.trim().slice(0, 40) || 'Składniki główne',
-        name: ing.name.trim().slice(0, 60),
-        amountInGrams: Math.min(Math.max(0, ing.amountInGrams), 99999),
-        calories: Math.min(Math.max(0, ing.calories), 99999),
-        protein: Math.min(Math.max(0, ing.protein), 9999),
-        carbs: Math.min(Math.max(0, ing.carbs), 9999),
-        fat: Math.min(Math.max(0, ing.fat), 9999),
+      instructions: instructions.trim().slice(0, MAX_INSTRUCTIONS_LENGTH) || undefined,
+      ingredients: flattenedValid.map((i) => ({
+        name:
+          i.unit !== 'g'
+            ? `${i.name.trim()} (${i.amount} ${i.unit})`.slice(0, 60)
+            : i.name.trim().slice(0, 60),
+        amountInGrams: i.amount,
+        calories: i.calories,
+        protein: i.protein,
+        carbs: i.carbs,
+        fat: i.fat,
+        sectionName: i.sectionName,
       })),
     };
 
     try {
-      if (editingRecipeId) {
+      setError(null);
+      if (editingRecipeId !== null) {
         await api.updateRecipe(editingRecipeId, payload);
       } else {
         await api.createRecipe(payload);
       }
-      setShowForm(false);
-      setEditingRecipeId(null);
+
+      resetForm();
+      setShowCreateForm(false);
       await loadRecipes();
     } catch (err) {
-      setRecipeFormError(err instanceof Error ? err.message : 'Nie udało się zapisać przepisu.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : isEn
+          ? 'Failed to save recipe.'
+          : 'Nie udało się zapisać przepisu.'
+      );
     }
   };
 
-  const openCustomLogPanel = (recipe: RecipeResponse) => {
-    setLoggingRecipe(recipe);
-    const enabledSlotNames = mealSlots.filter((s) => s.enabled).map((s) => s.name);
-    if (enabledSlotNames.length > 0 && !enabledSlotNames.includes(logMealCategory)) {
-      setLogMealCategory(enabledSlotNames[0]);
+  const openLogBox = (recipe: RecipeResponse) => {
+    if (loggingRecipeId === recipe.id) {
+      setLoggingRecipeId(null);
+      return;
     }
-    const totalBatchGrams = recipe.ingredients.reduce((s, i) => s + i.amountInGrams, 0);
-    setWeightOnPlate(
-      totalBatchGrams > 0 ? Math.round(totalBatchGrams / (recipe.servings || 1)) : 300
+    const lowerCat = recipe.category.toLowerCase();
+    const guessedSlot =
+      enabledSlots.find((s) => lowerCat.includes(s.name.toLowerCase().slice(0, 4)))?.name ??
+      enabledSlots[0]?.name ??
+      'Obiad';
+
+    const totalGrams = recipe.ingredients.reduce((s, i) => s + i.amountInGrams, 0);
+    setLoggingRecipeId(recipe.id);
+    setTargetSlot(guessedSlot);
+    setLogMode('portions');
+    setTargetPortions(1);
+    setTargetPlateGrams(
+      totalGrams > 0 ? Math.round(totalGrams / Math.max(1, recipe.servings)) : 250
     );
-    const initialMap: Record<number, number> = {};
-    recipe.ingredients.forEach((ing) => {
-      initialMap[ing.id] = ing.amountInGrams;
-    });
-    setCustomGrams(initialMap);
   };
 
-  const handleConfirmCustomLog = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!loggingRecipe) return;
-
+  const handleConfirmLogRecipe = async (recipe: RecipeResponse) => {
     try {
-      const overrides = loggingRecipe.ingredients.map((ing) => ({
-        ingredientId: ing.id,
-        customAmountInGrams: Math.min(Math.max(0, customGrams[ing.id] ?? ing.amountInGrams), 99999),
-      }));
-
-      await api.logMealFromRecipeCustom(loggingRecipe.id, {
-        weightOnPlateGrams: Math.min(Math.max(1, weightOnPlate), 99999),
+      await api.logMealFromRecipeCustom(recipe.id, {
+        servingsConsumed: logMode === 'portions' ? targetPortions : undefined,
+        weightOnPlateGrams: logMode === 'grams' ? targetPlateGrams : undefined,
         date: `${selectedDate}T12:00:00Z`,
-        mealCategory: logMealCategory,
-        ingredientOverrides: overrides,
+        mealCategory: targetSlot,
       });
-
-      setLoggingRecipe(null);
-      setSuccessMsg(`Dodano „${loggingRecipe.name}” (${weightOnPlate}g) do ${logMealCategory}!`);
-      setTimeout(() => setSuccessMsg(null), 3500);
+      setLoggingRecipeId(null);
       onMealLogged();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Nie udało się dodać przepisu do dziennika.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : isEn
+          ? 'Failed to add recipe to meal plan.'
+          : 'Nie udało się dodać przepisu do dnia.'
+      );
     }
   };
 
-  const calculatePreviewMacros = (recipe: RecipeResponse) => {
-    let batchGrams = 0,
-      cal = 0,
-      prot = 0,
-      carbs = 0,
-      fat = 0;
-
-    recipe.ingredients.forEach((ing) => {
-      const grams = customGrams[ing.id] ?? ing.amountInGrams;
-      const ratio = ing.amountInGrams > 0 ? grams / ing.amountInGrams : 1;
-      batchGrams += grams;
-      cal += ing.calories * ratio;
-      prot += ing.protein * ratio;
-      carbs += ing.carbs * ratio;
-      fat += ing.fat * ratio;
-    });
-
-    const factor = batchGrams > 0 ? weightOnPlate / batchGrams : 1;
-    return {
-      batchGrams: Math.round(batchGrams),
-      calories: Math.round(cal * factor),
-      protein: Math.round(prot * factor * 10) / 10,
-      carbs: Math.round(carbs * factor * 10) / 10,
-      fat: Math.round(fat * factor * 10) / 10,
-    };
+  const handleDelete = async (id: number) => {
+    try {
+      await api.deleteRecipe(id);
+      await loadRecipes();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : isEn
+          ? 'Failed to delete recipe.'
+          : 'Nie udało się usunąć przepisu.'
+      );
+    }
   };
 
   return (
     <div className="space-y-4">
-      {/* Nagłówek */}
+      {/* Nagłówek i przyciski akcji */}
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-lg font-bold text-white flex items-center gap-2">
-          <ChefHat className="w-5 h-5 text-amber-400" />
-          Przepisy
-        </h2>
-        <div className="flex items-center gap-2">
-          {recipes.length > 0 && (
+        <h2 className="text-lg font-bold text-white">{t.recipesTitle}</h2>
+
+        <div className="flex items-center gap-1.5">
+          {recipes.length > 1 && (
             <button
-              onClick={() => setManageListMode(!manageListMode)}
-              className={`px-3 py-2 rounded-xl text-xs font-semibold transition ${
-                manageListMode
-                  ? 'bg-zinc-200 text-zinc-950'
+              type="button"
+              onClick={() => setManageOrderMode(!manageOrderMode)}
+              className={`inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs font-semibold transition ${
+                manageOrderMode
+                  ? 'bg-amber-500 text-zinc-950'
                   : 'bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300'
               }`}
+              title={isEn ? 'Reorder recipes' : 'Zmień kolejność przepisów'}
             >
-              {manageListMode ? 'Gotowe' : 'Edytuj listę'}
+              <SlidersHorizontal className="w-3.5 h-3.5 text-amber-400" />
+              <span className="hidden sm:inline">{manageOrderMode ? t.doneBtn : t.orderBtn}</span>
             </button>
           )}
+
           <button
-            onClick={openNewForm}
-            className="flex items-center gap-1.5 bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-xs px-3.5 py-2 rounded-xl transition"
+            type="button"
+            onClick={() => setShowManageCategories(!showManageCategories)}
+            className={`inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs font-semibold transition ${
+              showManageCategories
+                ? 'bg-amber-500 text-zinc-950'
+                : 'bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300'
+            }`}
+            title={isEn ? 'Manage categories' : 'Zarządzaj kategoriami'}
+          >
+            <FolderCog className="w-3.5 h-3.5 text-amber-400" />
+            <span className="hidden sm:inline">
+              {isEn ? 'Categories' : 'Kategorie'}
+            </span>
+          </button>
+
+          <button
+            onClick={handleOpenNewForm}
+            className="inline-flex items-center gap-1.5 bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs px-3.5 py-2 rounded-xl transition"
           >
             <Plus className="w-4 h-4" />
-            Nowy przepis
+            {t.newRecipe}
           </button>
         </div>
       </div>
 
-      {/* Zakładki kategorii przepisów */}
-      <div className="flex items-center gap-1.5 flex-wrap">
-        {['Wszystkie', ...allAvailableCategories].map((cat) => (
+      {/* Pasek filtrów kategorii */}
+      <div className="flex gap-1.5 overflow-x-auto pb-1">
+        {['Wszystkie', ...visibleCategories].map((cat) => (
           <button
             key={cat}
-            type="button"
-            onClick={() => setSelectedCategoryFilter(cat)}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
-              selectedCategoryFilter === cat
+            onClick={() => setActiveCategory(cat)}
+            className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition ${
+              activeCategory === cat
                 ? 'bg-amber-500 text-zinc-950'
-                : 'bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                : 'bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            {cat}
+            {translateCategory(cat)}
           </button>
         ))}
       </div>
 
-      {/* Wycentrowane okno modalne (popup) potwierdzenia usunięcia przepisu */}
-      {confirmDeleteRecipe && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-zinc-900 border border-red-600/60 rounded-2xl p-5 max-w-sm w-full shadow-2xl space-y-4">
-            <div className="flex items-start gap-3">
-              <AlertTriangle className="w-6 h-6 text-red-400 shrink-0 mt-0.5" />
-              <div className="text-xs text-zinc-200 space-y-1.5">
-                <p className="font-bold text-sm text-white break-words">
-                  Usunąć przepis „{confirmDeleteRecipe.name}”?
-                </p>
-                <p className="text-zinc-400">
-                  Tej operacji nie można cofnąć (wcześniejsze wpisy w jadłospisie zostaną
-                  zachowane).
-                </p>
-              </div>
-            </div>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setConfirmDeleteRecipe(null)}
-                className="px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold rounded-xl"
-              >
-                Anuluj
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmDelete}
-                className="px-4 py-2 bg-red-600 hover:bg-red-500 text-white text-xs font-bold rounded-xl"
-              >
-                Tak, usuń
-              </button>
-            </div>
+      {/* PANEL ZARZĄDZANIA KATEGORIAMI */}
+      {showManageCategories && (
+        <div className="bg-zinc-900 border border-amber-500/30 rounded-2xl p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-bold text-amber-400 uppercase tracking-wider">
+              {isEn ? 'Manage recipe categories' : 'Zarządzaj kategoriami przepisów'}
+            </h3>
+            <button
+              type="button"
+              onClick={() => setShowManageCategories(false)}
+              className="text-xs text-zinc-400 hover:text-white"
+            >
+              {t.doneBtn}
+            </button>
+          </div>
+
+          <p className="text-[11px] text-zinc-400">
+            {isEn
+              ? 'Hide categories you do not use (e.g. Sweet treats or Breakfasts) or add your own.'
+              : 'Ukryj kategorie, których nie używasz (np. Wyroby słodkie lub Śniadania), albo dodaj własne.'}
+          </p>
+
+          <div className="flex flex-wrap gap-1.5">
+            {allDefinedCategories.map((cat) => {
+              const isHidden = hiddenCategories.some(
+                (h) => h.toLowerCase() === cat.toLowerCase()
+              );
+              const isCustom = customCategories.some(
+                (c) => c.toLowerCase() === cat.toLowerCase()
+              );
+
+              return (
+                <div
+                  key={cat}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition ${
+                    isHidden
+                      ? 'bg-zinc-950/60 border-zinc-800/60 text-zinc-500 line-through'
+                      : 'bg-zinc-950 border-zinc-800 text-zinc-200'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => toggleCategoryVisibility(cat)}
+                    className="inline-flex items-center gap-1.5"
+                    title={
+                      isHidden
+                        ? isEn
+                          ? 'Show category'
+                          : 'Pokaż kategorię'
+                        : isEn
+                        ? 'Hide category'
+                        : 'Ukryj kategorię'
+                    }
+                  >
+                    {isHidden ? (
+                      <EyeOff className="w-3.5 h-3.5 text-zinc-500" />
+                    ) : (
+                      <Eye className="w-3.5 h-3.5 text-amber-400" />
+                    )}
+                    <span>{translateCategory(cat)}</span>
+                  </button>
+
+                  {isCustom && (
+                    <button
+                      type="button"
+                      onClick={() => removeCustomCategory(cat)}
+                      className="text-zinc-500 hover:text-red-400 ml-0.5"
+                      title={isEn ? 'Delete custom category' : 'Usuń własną kategorię'}
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="flex gap-2 pt-1">
+            <input
+              type="text"
+              maxLength={30}
+              value={newCategoryName}
+              onChange={(e) => setNewCategoryName(e.target.value)}
+              placeholder={isEn ? 'New category name...' : 'Nazwa nowej kategorii...'}
+              className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500"
+            />
+            <button
+              type="button"
+              onClick={handleAddCustomCategory}
+              disabled={!newCategoryName.trim()}
+              className="bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-zinc-950 font-bold text-xs px-3.5 py-1.5 rounded-xl"
+            >
+              {isEn ? 'Add' : 'Dodaj'}
+            </button>
           </div>
         </div>
       )}
 
       {error && (
-        <div className="bg-red-950/60 border border-red-800 text-red-200 text-xs rounded-xl p-3">
+        <div className="bg-red-950/60 border border-red-800 text-red-200 text-xs rounded-2xl p-3">
           {error}
         </div>
       )}
 
-      {successMsg && (
-        <div className="bg-emerald-950/60 border border-emerald-700 text-emerald-300 text-xs rounded-xl p-3">
-          {successMsg}
-        </div>
-      )}
-
-      {/* Kreator / Edytor przepisu */}
-      {showForm && (
+      {/* FORMULARZ TWORZENIA / EDYCJI PRZEPISU */}
+      {showCreateForm && (
         <form
           onSubmit={handleSaveRecipe}
-          className="bg-zinc-900 border border-amber-500/30 rounded-2xl p-4 space-y-4"
+          className="bg-zinc-900 border border-amber-500/30 rounded-2xl p-4 space-y-3"
         >
           <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-amber-400">
-              {editingRecipeId ? 'Edytuj przepis' : 'Utwórz nowy przepis'}
+            <h3 className="text-sm font-bold text-amber-400">
+              {editingRecipeId !== null ? t.editRecipe : t.newRecipe}
             </h3>
             <button
               type="button"
               onClick={() => {
-                setShowForm(false);
-                setEditingRecipeId(null);
-                setRecipeFormError(null);
+                resetForm();
+                setShowCreateForm(false);
               }}
               className="text-xs text-zinc-400 hover:text-white"
             >
-              Anuluj
+              {t.cancel}
             </button>
           </div>
 
-          {recipeFormError && (
-            <div className="bg-red-950/60 border border-red-800 text-red-200 text-xs rounded-xl p-3 flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
-              <span>{recipeFormError}</span>
+          <input
+            type="text"
+            maxLength={120}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder={t.dishNamePlaceholder}
+            className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
+          />
+
+          <div className="grid grid-cols-4 gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowCategoryBox(!showCategoryBox)}
+              className={`flex items-center justify-center gap-1 py-1.5 px-1 rounded-lg text-[11px] font-semibold border transition truncate ${
+                showCategoryBox
+                  ? 'bg-amber-500/20 border-amber-500/50 text-amber-300'
+                  : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <Tag className="w-3 h-3 shrink-0" />
+              <span className="truncate">{t.categoryBtn}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowDescriptionBox(!showDescriptionBox)}
+              className={`flex items-center justify-center gap-1 py-1.5 px-1 rounded-lg text-[11px] font-semibold border transition truncate ${
+                showDescriptionBox
+                  ? 'bg-amber-500/20 border-amber-500/50 text-amber-300'
+                  : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <FileText className="w-3 h-3 shrink-0" />
+              <span className="truncate">{t.descriptionBtn}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowServingsBox(!showServingsBox)}
+              className={`flex items-center justify-center gap-1 py-1.5 px-1 rounded-lg text-[11px] font-semibold border transition truncate ${
+                showServingsBox
+                  ? 'bg-amber-500/20 border-amber-500/50 text-amber-300'
+                  : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <Users className="w-3 h-3 shrink-0" />
+              <span className="truncate">{t.portionsBtn}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowManualMacroBox(!showManualMacroBox)}
+              className={`flex items-center justify-center gap-1 py-1.5 px-1 rounded-lg text-[11px] font-semibold border transition truncate ${
+                showManualMacroBox
+                  ? 'bg-amber-500/20 border-amber-500/50 text-amber-300'
+                  : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <Calculator className="w-3 h-3 shrink-0" />
+              <span className="truncate">{isEn ? 'Macro' : 'Makro'}</span>
+            </button>
+          </div>
+
+          {showCategoryBox && (
+            <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 flex flex-wrap gap-1.5">
+              {visibleCategories.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setCategory(cat)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
+                    category === cat
+                      ? 'bg-amber-500 text-zinc-950 border-amber-500'
+                      : 'bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-zinc-200'
+                  }`}
+                >
+                  {translateCategory(cat)}
+                </button>
+              ))}
+
+              {showNewCategoryInput ? (
+                <div className="flex items-center gap-1">
+                  <input
+                    type="text"
+                    maxLength={30}
+                    value={newCategoryName}
+                    onChange={(e) => setNewCategoryName(e.target.value)}
+                    placeholder="..."
+                    className="w-24 bg-zinc-900 border border-zinc-800 rounded-lg px-2 py-1 text-[11px] text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddCustomCategory}
+                    className="px-2 py-1 bg-amber-500 text-zinc-950 font-bold text-[11px] rounded-lg"
+                  >
+                    OK
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowNewCategoryInput(true)}
+                  className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-zinc-900 border border-dashed border-zinc-700 text-zinc-400 hover:text-amber-400"
+                >
+                  {t.customCategory}
+                </button>
+              )}
             </div>
           )}
 
-          <div className="grid grid-cols-12 gap-2.5">
-            <div className="col-span-8">
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-[11px] text-zinc-400">Nazwa potrawy</label>
-                <span className="text-[10px] text-zinc-500">{name.length}/60</span>
-              </div>
-              <input
-                type="text"
-                maxLength={60}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="np. Lasagne z indykiem"
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white"
+          {showDescriptionBox && (
+            <div className="space-y-1">
+              <textarea
+                rows={5}
+                maxLength={MAX_INSTRUCTIONS_LENGTH}
+                value={instructions}
+                onChange={(e) => setInstructions(e.target.value)}
+                placeholder={t.instructionsPlaceholder}
+                className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-xs text-white leading-relaxed resize-y break-words focus:outline-none focus:border-amber-500"
               />
+              <div className="flex justify-end text-[10px] text-zinc-500">
+                {instructions.length} / {MAX_INSTRUCTIONS_LENGTH}
+              </div>
             </div>
-            <div className="col-span-4">
-              <label className="block text-[11px] text-zinc-400 mb-1">Liczba porcji</label>
+          )}
+
+          {showServingsBox && (
+            <div className="flex items-center justify-between bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2">
+              <span className="text-xs text-zinc-300">{t.servingsCountLabel}</span>
               <input
                 type="number"
                 min={1}
                 max={99}
                 value={servings}
-                onChange={(e) =>
-                  setServings(Math.min(99, Math.max(1, Number(e.target.value.slice(0, 2)))))
-                }
-                className="no-spinner w-full bg-zinc-950 border border-zinc-800 rounded-xl px-2 py-2 text-xs text-center text-white"
+                onChange={(e) => setServings(Math.min(99, Math.max(1, Number(e.target.value))))}
+                className="no-spinner w-16 bg-zinc-900 border border-zinc-800 rounded-lg px-2 py-1 text-xs text-center text-white"
               />
             </div>
-          </div>
+          )}
 
-          {/* Wybór lub utworzenie własnej kategorii przepisu */}
-          <div className="space-y-2">
+          {/* SKŁADNIKI Z PODZIAŁEM NA SEKCJE */}
+          <div className="space-y-3 pt-1">
             <div className="flex items-center justify-between">
-              <label className="text-[11px] text-zinc-400">Kategoria przepisu</label>
+              <span className="text-xs font-semibold text-zinc-300">{t.ingredientsLabel}</span>
               <button
                 type="button"
-                onClick={() => setUseCustomCategory(!useCustomCategory)}
-                className="text-[11px] text-amber-400 hover:underline font-semibold"
+                onClick={() =>
+                  setSections((prev) => [
+                    ...prev,
+                    {
+                      id: createSectionId(),
+                      title: '',
+                      items: [createEmptyIngredient('')],
+                    },
+                  ])
+                }
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-400 hover:text-amber-300 bg-amber-500/10 border border-amber-500/30 px-2.5 py-1 rounded-lg transition"
               >
-                {useCustomCategory ? 'Wybierz z listy' : '+ Własna kategoria'}
+                <FolderPlus className="w-3.5 h-3.5" />
+                <span>{isEn ? '+ Ingredient group' : '+ Sekcja składników'}</span>
               </button>
             </div>
 
-            {useCustomCategory ? (
-              <input
-                type="text"
-                maxLength={30}
-                value={customCategoryInput}
-                onChange={(e) => setCustomCategoryInput(e.target.value)}
-                placeholder="np. Desery białkowe (max 30 znaków)"
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white"
-              />
-            ) : (
-              <select
-                value={recipeCategory}
-                onChange={(e) => setRecipeCategory(e.target.value)}
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white"
-              >
-                {allAvailableCategories.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            )}
+            {sections.map((section, secIdx) => {
+              const showSectionHeader = sections.length > 1 || section.title.trim().length > 0;
+
+              return (
+                <div
+                  key={section.id}
+                  className={
+                    showSectionHeader
+                      ? 'bg-zinc-950/60 border border-zinc-800/90 rounded-xl p-2.5 space-y-2'
+                      : 'space-y-2'
+                  }
+                >
+                  {showSectionHeader && (
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        maxLength={50}
+                        value={section.title}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setSections((prev) =>
+                            prev.map((s, idx) =>
+                              idx === secIdx ? { ...s, title: val } : s
+                            )
+                          );
+                        }}
+                        placeholder={
+                          isEn
+                            ? `Group #${secIdx + 1} (e.g. Meat, Bechamel sauce, Extras)...`
+                            : `Nazwa sekcji #${secIdx + 1} (np. Mięso, Sos beszamelowy, Dodatki)...`
+                        }
+                        className="flex-1 min-w-0 bg-zinc-900 border border-amber-500/30 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-amber-300 placeholder:text-zinc-500 focus:outline-none focus:border-amber-500"
+                      />
+                      {sections.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSections((prev) => prev.filter((_, idx) => idx !== secIdx))
+                          }
+                          className="p-1.5 text-zinc-500 hover:text-red-400 shrink-0"
+                          title={isEn ? 'Remove group' : 'Usuń sekcję'}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {section.items.map((ing, itemIdx) => (
+                    <div key={itemIdx} className="space-y-1.5">
+                      <div className="flex items-center gap-1.5">
+                        <div className="flex shrink-0">
+                          <input
+                            type="number"
+                            min={0}
+                            max={99999}
+                            step="any"
+                            value={ing.amount}
+                            onChange={(e) => {
+                              const val = Math.min(99999, Math.max(0, Number(e.target.value)));
+                              setSections((prev) =>
+                                prev.map((s, sI) =>
+                                  sI === secIdx
+                                    ? {
+                                        ...s,
+                                        items: s.items.map((it, iI) =>
+                                          iI === itemIdx ? { ...it, amount: val } : it
+                                        ),
+                                      }
+                                    : s
+                                )
+                              );
+                            }}
+                            className="no-spinner w-14 bg-zinc-950 border border-zinc-800 rounded-l-xl px-1.5 py-2 text-xs text-center text-white focus:outline-none focus:border-amber-500"
+                          />
+                          <select
+                            value={ing.unit}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setSections((prev) =>
+                                prev.map((s, sI) =>
+                                  sI === secIdx
+                                    ? {
+                                        ...s,
+                                        items: s.items.map((it, iI) =>
+                                          iI === itemIdx ? { ...it, unit: val } : it
+                                        ),
+                                      }
+                                    : s
+                                )
+                              );
+                            }}
+                            className="bg-zinc-950 border-y border-r border-zinc-800 rounded-r-xl px-1 py-2 text-[11px] text-zinc-300"
+                          >
+                            {INGREDIENT_UNITS.map((u) => (
+                              <option key={u} value={u}>
+                                {translateUnit(u)}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <input
+                          type="text"
+                          maxLength={60}
+                          value={ing.name}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setSections((prev) =>
+                              prev.map((s, sI) =>
+                                sI === secIdx
+                                  ? {
+                                      ...s,
+                                      items: s.items.map((it, iI) =>
+                                        iI === itemIdx ? { ...it, name: val } : it
+                                      ),
+                                    }
+                                  : s
+                              )
+                            );
+                          }}
+                          placeholder={t.ingredientPlaceholder}
+                          className="flex-1 min-w-0 bg-zinc-950 border border-zinc-800 rounded-xl px-2.5 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
+                        />
+
+                        {(section.items.length > 1 || sections.length > 1) && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSections((prev) =>
+                                prev
+                                  .map((s, sI) =>
+                                    sI === secIdx
+                                      ? {
+                                          ...s,
+                                          items: s.items.filter((_, iI) => iI !== itemIdx),
+                                        }
+                                      : s
+                                  )
+                                  .filter((s) => s.items.length > 0)
+                              )
+                            }
+                            className="p-1.5 text-zinc-500 hover:text-red-400 shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+
+                      {ing.calories > 0 && !showManualMacroBox && (
+                        <p className="text-[10px] text-zinc-400 pl-1">
+                          <span className="text-amber-400 font-semibold">{ing.calories} kcal</span>{' '}
+                          • {mP}: {ing.protein}g • {mC}: {ing.carbs}g • {mF}: {ing.fat}g
+                        </p>
+                      )}
+
+                      {showManualMacroBox && (
+                        <div className="grid grid-cols-4 gap-1.5 bg-zinc-950 border border-zinc-800/80 rounded-xl p-2 text-center">
+                          <div>
+                            <span className="block text-[9px] text-zinc-500">Kcal</span>
+                            <input
+                              type="number"
+                              step="any"
+                              value={ing.calories}
+                              onChange={(e) => {
+                                const val = Number(e.target.value);
+                                setSections((prev) =>
+                                  prev.map((s, sI) =>
+                                    sI === secIdx
+                                      ? {
+                                          ...s,
+                                          items: s.items.map((it, iI) =>
+                                            iI === itemIdx ? { ...it, calories: val } : it
+                                          ),
+                                        }
+                                      : s
+                                  )
+                                );
+                              }}
+                              className="no-spinner w-full bg-zinc-900 border border-zinc-800 rounded-lg py-1 text-xs text-center text-white"
+                            />
+                          </div>
+                          <div>
+                            <span className="block text-[9px] text-zinc-500">{mP} (g)</span>
+                            <input
+                              type="number"
+                              step="any"
+                              value={ing.protein}
+                              onChange={(e) => {
+                                const val = Number(e.target.value);
+                                setSections((prev) =>
+                                  prev.map((s, sI) =>
+                                    sI === secIdx
+                                      ? {
+                                          ...s,
+                                          items: s.items.map((it, iI) =>
+                                            iI === itemIdx ? { ...it, protein: val } : it
+                                          ),
+                                        }
+                                      : s
+                                  )
+                                );
+                              }}
+                              className="no-spinner w-full bg-zinc-900 border border-zinc-800 rounded-lg py-1 text-xs text-center text-white"
+                            />
+                          </div>
+                          <div>
+                            <span className="block text-[9px] text-zinc-500">{mC} (g)</span>
+                            <input
+                              type="number"
+                              step="any"
+                              value={ing.carbs}
+                              onChange={(e) => {
+                                const val = Number(e.target.value);
+                                setSections((prev) =>
+                                  prev.map((s, sI) =>
+                                    sI === secIdx
+                                      ? {
+                                          ...s,
+                                          items: s.items.map((it, iI) =>
+                                            iI === itemIdx ? { ...it, carbs: val } : it
+                                          ),
+                                        }
+                                      : s
+                                  )
+                                );
+                              }}
+                              className="no-spinner w-full bg-zinc-900 border border-zinc-800 rounded-lg py-1 text-xs text-center text-white"
+                            />
+                          </div>
+                          <div>
+                            <span className="block text-[9px] text-zinc-500">{mF} (g)</span>
+                            <input
+                              type="number"
+                              step="any"
+                              value={ing.fat}
+                              onChange={(e) => {
+                                const val = Number(e.target.value);
+                                setSections((prev) =>
+                                  prev.map((s, sI) =>
+                                    sI === secIdx
+                                      ? {
+                                          ...s,
+                                          items: s.items.map((it, iI) =>
+                                            iI === itemIdx ? { ...it, fat: val } : it
+                                          ),
+                                        }
+                                      : s
+                                  )
+                                );
+                              }}
+                              className="no-spinner w-full bg-zinc-900 border border-zinc-800 rounded-lg py-1 text-xs text-center text-white"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSections((prev) =>
+                        prev.map((s, idx) =>
+                          idx === secIdx
+                            ? {
+                                ...s,
+                                items: [...s.items, createEmptyIngredient(s.title || 'Składniki')],
+                              }
+                            : s
+                        )
+                      )
+                    }
+                    className="text-xs font-semibold text-amber-400 hover:underline"
+                  >
+                    {t.addIngredient}
+                  </button>
+                </div>
+              );
+            })}
           </div>
 
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <p className="text-xs font-semibold text-zinc-300">Składniki (z sekcjami):</p>
-              <button
-                type="button"
-                disabled={aiEstimating}
-                onClick={handleCalculateRecipeWithAi}
-                className="inline-flex items-center gap-1.5 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 font-semibold text-[11px] px-2.5 py-1.5 rounded-lg transition disabled:opacity-50"
-              >
-                {aiEstimating ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    AI liczy makro...
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="w-3.5 h-3.5" />
-                    Oblicz makro składników przez AI
-                  </>
-                )}
-              </button>
-            </div>
+          <div className="pt-2 border-t border-zinc-800 text-left text-xs text-zinc-400">
+            {t.portionSummaryLabel}{' '}
+            <strong className="text-amber-400">{liveTotals.perServingKcal} kcal</strong> • {mP}:{' '}
+            <strong className="text-zinc-200">{liveTotals.perServingP}g</strong> • {mC}:{' '}
+            <strong className="text-zinc-200">{liveTotals.perServingC}g</strong> • {mF}:{' '}
+            <strong className="text-zinc-200">{liveTotals.perServingF}g</strong>
+          </div>
 
-            {ingredients.map((ing, idx) => (
-              <div
-                key={idx}
-                className="bg-zinc-950/90 border border-zinc-800 rounded-xl p-3 space-y-2"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <input
-                    type="text"
-                    maxLength={40}
-                    value={ing.sectionName}
-                    onChange={(e) => {
-                      const copy = [...ingredients];
-                      copy[idx].sectionName = e.target.value;
-                      setIngredients(copy);
-                    }}
-                    placeholder="Sekcja (np. Sos mięsny, Beszamel)"
-                    className="flex-1 bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1 text-[11px] text-amber-400 font-medium"
-                  />
-                  {ingredients.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setIngredients(ingredients.filter((_, i) => i !== idx))
-                      }
-                      className="text-zinc-500 hover:text-red-400 p-1.5"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
-
-                <input
-                  type="text"
-                  maxLength={60}
-                  value={ing.name}
-                  onChange={(e) => {
-                    const copy = [...ingredients];
-                    copy[idx].name = e.target.value;
-                    setIngredients(copy);
-                  }}
-                  placeholder="Nazwa składnika i firma (max 60 znaków)"
-                  className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white"
-                />
-
-                <div className="grid grid-cols-5 gap-1.5 text-center">
-                  <div>
-                    <span className="block text-[10px] text-zinc-500">Gramy</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={99999}
-                      value={ing.amountInGrams}
-                      onChange={(e) => {
-                        const copy = [...ingredients];
-                        copy[idx].amountInGrams = Math.min(99999, Math.max(0, Number(e.target.value.slice(0, 6))));
-                        setIngredients(copy);
-                      }}
-                      className="no-spinner w-full bg-zinc-900 border border-zinc-800 rounded-lg py-1 text-xs text-center text-white"
-                    />
-                  </div>
-                  <div>
-                    <span className="block text-[10px] text-zinc-500">Kcal</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={99999}
-                      step="0.1"
-                      value={ing.calories}
-                      onChange={(e) => {
-                        const copy = [...ingredients];
-                        copy[idx].calories = Math.min(99999, Math.max(0, Number(e.target.value.slice(0, 6))));
-                        setIngredients(copy);
-                      }}
-                      className="no-spinner w-full bg-zinc-900 border border-zinc-800 rounded-lg py-1 text-xs text-center text-white"
-                    />
-                  </div>
-                  <div>
-                    <span className="block text-[10px] text-zinc-500">Białko</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={9999}
-                      step="0.1"
-                      value={ing.protein}
-                      onChange={(e) => {
-                        const copy = [...ingredients];
-                        copy[idx].protein = Math.min(9999, Math.max(0, Number(e.target.value.slice(0, 5))));
-                        setIngredients(copy);
-                      }}
-                      className="no-spinner w-full bg-zinc-900 border border-zinc-800 rounded-lg py-1 text-xs text-center text-white"
-                    />
-                  </div>
-                  <div>
-                    <span className="block text-[10px] text-zinc-500">Węgle</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={9999}
-                      step="0.1"
-                      value={ing.carbs}
-                      onChange={(e) => {
-                        const copy = [...ingredients];
-                        copy[idx].carbs = Math.min(9999, Math.max(0, Number(e.target.value.slice(0, 5))));
-                        setIngredients(copy);
-                      }}
-                      className="no-spinner w-full bg-zinc-900 border border-zinc-800 rounded-lg py-1 text-xs text-center text-white"
-                    />
-                  </div>
-                  <div>
-                    <span className="block text-[10px] text-zinc-500">Tłuszcz</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={9999}
-                      step="0.1"
-                      value={ing.fat}
-                      onChange={(e) => {
-                        const copy = [...ingredients];
-                        copy[idx].fat = Math.min(9999, Math.max(0, Number(e.target.value.slice(0, 5))));
-                        setIngredients(copy);
-                      }}
-                      className="no-spinner w-full bg-zinc-900 border border-zinc-800 rounded-lg py-1 text-xs text-center text-white"
-                    />
-                  </div>
-                </div>
-              </div>
-            ))}
-
+          <div className="grid grid-cols-12 gap-2">
             <button
               type="button"
-              onClick={() =>
-                setIngredients([
-                  ...ingredients,
-                  {
-                    sectionName:
-                      ingredients[ingredients.length - 1]?.sectionName || 'Składniki główne',
-                    name: '',
-                    amountInGrams: 100,
-                    calories: 0,
-                    protein: 0,
-                    carbs: 0,
-                    fat: 0,
-                  },
-                ])
-              }
-              className="text-xs text-amber-400 hover:underline font-medium"
+              disabled={estimatingIngredients}
+              onClick={handleEstimateIngredientsWithAi}
+              className="col-span-4 flex items-center justify-center gap-1 bg-violet-500/15 hover:bg-violet-500/25 border border-violet-500/35 text-violet-300 font-bold text-xs py-2.5 px-2 rounded-xl whitespace-nowrap transition"
             >
-              + Kolejny składnik
+              {estimatingIngredients ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>{isEn ? 'AI Macro' : 'AI Makro'}</span>
             </button>
-          </div>
 
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="text-[11px] text-zinc-400">
-                Sposób przygotowania krok po kroku
-              </label>
-              <span className="text-[10px] text-zinc-500">{instructions.length}/1000</span>
-            </div>
-            <textarea
-              rows={4}
-              maxLength={1000}
-              value={instructions}
-              onChange={(e) => setInstructions(e.target.value)}
-              placeholder={'1. Podsmaż mięso mielone z cebulą...\n2. Przygotuj sos beszamelowy...\n3. Piecz 35 min w 180°C.'}
-              className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-xs text-zinc-100 break-words [overflow-wrap:anywhere]"
-            />
-          </div>
-
-          <div className="flex justify-end">
             <button
               type="submit"
-              className="bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-xs px-5 py-2.5 rounded-xl"
+              className="col-span-8 bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs py-2.5 px-3 rounded-xl transition"
             >
-              {editingRecipeId ? 'Zaktualizuj przepis' : 'Zapisz przepis'}
+              {editingRecipeId !== null ? t.saveChanges : t.saveRecipe}
             </button>
           </div>
         </form>
       )}
 
-      {/* Panel dodawania przepisu do jadłospisu */}
-      {loggingRecipe && (
-        <form
-          onSubmit={handleConfirmCustomLog}
-          className="bg-zinc-900 border border-emerald-500/40 rounded-2xl p-4 space-y-3"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-bold text-emerald-400 truncate">
-              Dodaj do jadłospisu: {loggingRecipe.name}
-            </h3>
-            <button
-              type="button"
-              onClick={() => setLoggingRecipe(null)}
-              className="text-zinc-400 hover:text-white p-1 shrink-0"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-xs">
-              <label className="block text-[11px] text-zinc-400 mb-1">
-                Gramatura na talerzu
-              </label>
-              <div className="flex items-center gap-1.5">
-                <input
-                  type="number"
-                  min={1}
-                  max={99999}
-                  value={weightOnPlate}
-                  onChange={(e) =>
-                    setWeightOnPlate(Math.min(99999, Math.max(1, Number(e.target.value.slice(0, 6)))))
-                  }
-                  className="no-spinner w-full bg-zinc-900 border border-zinc-700 rounded-lg py-1.5 text-center font-bold text-white"
-                />
-                <span className="text-zinc-400 font-semibold">g</span>
-              </div>
-            </div>
-
-            <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-xs">
-              <label className="block text-[11px] text-zinc-400 mb-1">Posiłek dnia</label>
-              <select
-                value={logMealCategory}
-                onChange={(e) => setLogMealCategory(e.target.value)}
-                className="w-full bg-zinc-900 border border-zinc-700 rounded-lg py-1.5 px-2 font-semibold text-amber-400"
-              >
-                {mealSlots
-                  .filter((s) => s.enabled)
-                  .map((s) => (
-                    <option key={s.id} value={s.name}>
-                      {s.name}
-                    </option>
-                  ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <p className="text-[11px] text-zinc-400">
-              Opcjonalna korekta składników w całej potrawie:
-            </p>
-            {loggingRecipe.ingredients.map((ing) => (
-              <div
-                key={ing.id}
-                className="flex items-center justify-between gap-2 bg-zinc-950/70 border border-zinc-800/80 rounded-xl px-3 py-2 text-xs"
-              >
-                <span className="text-zinc-200 truncate">{ing.name}</span>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <input
-                    type="number"
-                    min={0}
-                    max={99999}
-                    value={customGrams[ing.id] ?? ing.amountInGrams}
-                    onChange={(e) =>
-                      setCustomGrams({
-                        ...customGrams,
-                        [ing.id]: Math.min(99999, Math.max(0, Number(e.target.value.slice(0, 6)))),
-                      })
-                    }
-                    className="no-spinner w-20 bg-zinc-900 border border-zinc-700 rounded-lg py-1 text-center text-white"
-                  />
-                  <span className="text-zinc-500">g</span>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          {(() => {
-            const preview = calculatePreviewMacros(loggingRecipe);
-            return (
-              <div className="bg-emerald-950/30 border border-emerald-800/40 rounded-xl p-2.5 text-xs text-center text-emerald-300 space-y-0.5">
-                <p>
-                  Waga całości: <strong>{preview.batchGrams}g</strong> • Na talerzu:{' '}
-                  <strong>{weightOnPlate}g</strong>
-                </p>
-                <p>
-                  Wpadnie do {logMealCategory}: <strong>{preview.calories} kcal</strong> • B:{' '}
-                  {preview.protein}g • W: {preview.carbs}g • T: {preview.fat}g
-                </p>
-              </div>
-            );
-          })()}
-
-          <button
-            type="submit"
-            className="w-full bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold text-xs py-2.5 rounded-xl transition"
-          >
-            Zapisz w jadłospisie ({selectedDate})
-          </button>
-        </form>
-      )}
-
-      {/* Karty przepisów */}
+      {/* LISTA ZAPISANYCH PRZEPISÓW */}
       {loading ? (
-        <div className="text-center py-8 text-zinc-500 text-sm">Ładowanie przepisów...</div>
+        <div className="text-center py-8 text-zinc-500 text-sm">...</div>
       ) : filteredRecipes.length === 0 ? (
-        <div className="bg-zinc-900/50 border border-dashed border-zinc-800 rounded-2xl p-6 text-center text-sm text-zinc-500">
-          Brak przepisów w wybranej kategorii.
+        <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6 text-center text-xs text-zinc-500">
+          {t.noRecipesInCategory}
         </div>
       ) : (
         <div className="space-y-3">
-          {filteredRecipes.map((recipe) => {
-            const globalIndex = recipes.findIndex((r) => r.id === recipe.id);
-            const isExpanded = expandedRecipeId === recipe.id;
-            const totalWeight = Math.round(
-              recipe.ingredients.reduce((s, i) => s + i.amountInGrams, 0)
-            );
-            const sections = recipe.ingredients.reduce<Record<string, typeof recipe.ingredients>>(
-              (acc, ing) => {
-                const key = ing.sectionName || 'Składniki główne';
-                if (!acc[key]) acc[key] = [];
-                acc[key].push(ing);
-                return acc;
-              },
-              {}
-            );
+          {filteredRecipes.map((r, idx) => {
+            const isLogOpen = loggingRecipeId === r.id;
+            const isDetailsOpen = Boolean(expandedRecipeIds[r.id]);
+            const div = Math.max(1, r.servings || 1);
+            const kcalPerServing = Math.round(r.totalCalories / div);
+            const pPerServing = Math.round((r.totalProtein / div) * 10) / 10;
+            const cPerServing = Math.round((r.totalCarbs / div) * 10) / 10;
+            const fPerServing = Math.round((r.totalFat / div) * 10) / 10;
+
+            // Grupowanie zapisanych składników po sectionName
+            const groupedIngredients = (() => {
+              const map = new Map<string, typeof r.ingredients>();
+              r.ingredients.forEach((ing) => {
+                const raw = (ing.sectionName ?? '').trim();
+                const isDefaultLabel =
+                  !raw ||
+                  raw.toLowerCase() === 'składniki' ||
+                  raw.toLowerCase() === 'ingredients';
+                const key = isDefaultLabel ? '' : raw;
+                if (!map.has(key)) map.set(key, []);
+                map.get(key)!.push(ing);
+              });
+              return Array.from(map.entries());
+            })();
 
             return (
               <div
-                key={recipe.id}
-                className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3 overflow-hidden"
+                key={r.id}
+                className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-2.5 overflow-hidden"
               >
+                {/* Górny wiersz: Nazwa, makro i kompaktowe akcje (+, ołówek, kosz) */}
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <h3 className="font-bold text-white text-base leading-snug break-words [overflow-wrap:anywhere]">
-                        {recipe.name}
-                      </h3>
-                      <span className="text-[10px] font-semibold bg-zinc-800 text-amber-400 px-2 py-0.5 rounded-md">
-                        {recipe.category || 'Obiady'}
-                      </span>
-                    </div>
-                    <p className="text-xs text-zinc-400 mt-1">
-                      Całość ({totalWeight}g):{' '}
-                      <span className="text-amber-400 font-semibold">
-                        {recipe.totalCalories} kcal
-                      </span>{' '}
-                      • B: {recipe.totalProtein}g • W: {recipe.totalCarbs}g • T: {recipe.totalFat}g
+                  <div className="min-w-0 flex-1">
+                    <span className="inline-block text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-400 mb-1">
+                      {translateCategory(r.category)} • {r.servings}{' '}
+                      {r.servings === 1
+                        ? t.portionSingle
+                        : r.servings < 5
+                        ? t.portionsFew
+                        : t.portionsMany}
+                    </span>
+                    <h3 className="text-base font-bold text-white break-words [overflow-wrap:anywhere]">
+                      {r.name}
+                    </h3>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      {t.portionSummaryLabel}{' '}
+                      <span className="text-amber-400 font-semibold">{kcalPerServing} kcal</span>{' '}
+                      • {mP}: {pPerServing}g • {mC}: {cPerServing}g • {mF}: {fPerServing}g
                     </p>
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => openLogBox(r)}
+                      className={`w-8 h-8 rounded-lg flex items-center justify-center transition ${
+                        isLogOpen
+                          ? 'bg-emerald-500 text-zinc-950'
+                          : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400'
+                      }`}
+                      title={t.addToMealPlan}
+                    >
+                      <Plus className="w-4 h-4 stroke-[2.5]" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleStartEdit(r)}
+                      className="p-2 text-zinc-500 hover:text-amber-400 rounded-lg"
+                      title={t.editRecipe}
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(r.id)}
+                      className="p-2 text-zinc-500 hover:text-red-400 rounded-lg"
+                      title={isEn ? 'Delete recipe' : 'Usuń przepis'}
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setExpandedRecipeId(isExpanded ? null : recipe.id)}
-                    className="flex items-center justify-center gap-1.5 bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 font-semibold text-xs py-2.5 rounded-xl transition"
-                  >
-                    {isExpanded ? (
-                      <>
-                        <ChevronUp className="w-4 h-4 text-amber-400" />
-                        Ukryj szczegóły
-                      </>
-                    ) : (
-                      <>
-                        <ChevronDown className="w-4 h-4 text-amber-400" />
-                        Składniki i opis
-                      </>
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => openEditForm(recipe)}
-                    className="flex items-center justify-center gap-1.5 bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 font-semibold text-xs py-2.5 rounded-xl transition"
-                  >
-                    <Pencil className="w-3.5 h-3.5 text-amber-400" />
-                    Edytuj przepis
-                  </button>
-                </div>
-
-                {manageListMode && (
-                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-zinc-800">
+                {/* Przyciski przesuwania kolejności */}
+                {manageOrderMode && (
+                  <div className="flex items-center justify-between pt-1.5 border-t border-zinc-800/80">
+                    <span className="text-[11px] text-zinc-400">
+                      {isEn ? 'Move position:' : 'Przesuń pozycję:'}
+                    </span>
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        disabled={globalIndex <= 0}
-                        onClick={() => moveRecipe(globalIndex, -1)}
-                        className="p-2 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-30 rounded-xl text-zinc-200"
-                        title="Przesuń w górę"
+                        disabled={idx === 0}
+                        onClick={() => moveRecipe(r.id, -1)}
+                        className="p-1.5 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-30 rounded-lg text-zinc-200"
                       >
-                        <ArrowUp className="w-4 h-4" />
+                        <ArrowUp className="w-3.5 h-3.5" />
                       </button>
                       <button
                         type="button"
-                        disabled={globalIndex === recipes.length - 1}
-                        onClick={() => moveRecipe(globalIndex, 1)}
-                        className="p-2 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-30 rounded-xl text-zinc-200"
-                        title="Przesuń w dół"
+                        disabled={idx === filteredRecipes.length - 1}
+                        onClick={() => moveRecipe(r.id, 1)}
+                        className="p-1.5 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-30 rounded-lg text-zinc-200"
                       >
-                        <ArrowDown className="w-4 h-4" />
+                        <ArrowDown className="w-3.5 h-3.5" />
                       </button>
                     </div>
-
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteRecipe(recipe)}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 bg-red-500/15 hover:bg-red-500/25 border border-red-500/40 text-red-400 font-semibold text-xs rounded-xl"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      Usuń przepis
-                    </button>
                   </div>
                 )}
 
-                {isExpanded && (
-                  <div className="bg-zinc-950/80 border border-zinc-800/80 rounded-xl p-3 space-y-3 text-xs overflow-hidden">
-                    {Object.entries(sections).map(([sectionName, items]) => (
-                      <div key={sectionName} className="space-y-1.5">
-                        <p className="font-bold text-amber-400 uppercase text-[11px] tracking-wider break-words">
-                          {sectionName}
-                        </p>
-                        <div className="divide-y divide-zinc-800/60">
-                          {items.map((ing) => (
-                            <div
-                              key={ing.id}
-                              className="py-1.5 flex items-center justify-between gap-2"
-                            >
-                              <span className="text-zinc-200 break-words [overflow-wrap:anywhere]">
-                                {ing.name} ({ing.amountInGrams}g)
-                              </span>
-                              <span className="text-zinc-400 shrink-0">
-                                {ing.calories} kcal • B: {ing.protein}g • W: {ing.carbs}g • T:{' '}
-                                {ing.fat}g
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    ))}
+                {/* Formularz dodawania przepisu do jadłospisu */}
+                {isLogOpen && (
+                  <div className="bg-zinc-950 border border-emerald-500/30 rounded-xl p-3 space-y-2.5">
+                    <div className="flex gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setLogMode('portions')}
+                        className={`flex-1 py-1 rounded-lg text-[11px] font-semibold border transition ${
+                          logMode === 'portions'
+                            ? 'bg-emerald-500 text-zinc-950 border-emerald-500'
+                            : 'bg-zinc-900 text-zinc-400 border-zinc-800'
+                        }`}
+                      >
+                        {t.byPortions}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLogMode('grams')}
+                        className={`flex-1 py-1 rounded-lg text-[11px] font-semibold border transition ${
+                          logMode === 'grams'
+                            ? 'bg-emerald-500 text-zinc-950 border-emerald-500'
+                            : 'bg-zinc-900 text-zinc-400 border-zinc-800'
+                        }`}
+                      >
+                        {t.byPlateWeight}
+                      </button>
+                    </div>
 
-                    {recipe.instructions && (
-                      <div className="pt-2 border-t border-zinc-800 space-y-1">
-                        <p className="font-bold text-zinc-300 flex items-center gap-1.5">
-                          <BookOpen className="w-3.5 h-3.5 text-amber-400" />
-                          Przygotowanie krok po kroku:
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] text-zinc-400 mb-1">
+                          {t.whichMealQuestion}
+                        </label>
+                        <select
+                          value={targetSlot}
+                          onChange={(e) => setTargetSlot(e.target.value)}
+                          className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                        >
+                          {enabledSlots.map((slot) => (
+                            <option key={slot.id} value={slot.name}>
+                              {translateSlotName(slot)}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {logMode === 'portions' ? (
+                        <div>
+                          <label className="block text-[10px] text-zinc-400 mb-1">
+                            {t.portionsCount}
+                          </label>
+                          <select
+                            value={targetPortions}
+                            onChange={(e) => setTargetPortions(Number(e.target.value))}
+                            className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                          >
+                            <option value={0.5}>0.5</option>
+                            <option value={1}>1</option>
+                            <option value={1.5}>1.5</option>
+                            <option value={2}>2</option>
+                            <option value={3}>3</option>
+                          </select>
+                        </div>
+                      ) : (
+                        <div>
+                          <label className="block text-[10px] text-zinc-400 mb-1">
+                            {t.plateWeightGrams}
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={9999}
+                            value={targetPlateGrams}
+                            onChange={(e) =>
+                              setTargetPlateGrams(Math.max(1, Number(e.target.value)))
+                            }
+                            className="no-spinner w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between pt-1">
+                      <span className="text-[11px] text-zinc-400">
+                        {logMode === 'portions' ? (
+                          <strong className="text-emerald-400">
+                            {Math.round(kcalPerServing * targetPortions)} kcal
+                          </strong>
+                        ) : (
+                          <strong className="text-emerald-400">{targetPlateGrams}g</strong>
+                        )}
+                      </span>
+
+                      <button
+                        type="button"
+                        onClick={() => handleConfirmLogRecipe(r)}
+                        className="bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold text-xs px-4 py-1.5 rounded-lg"
+                      >
+                        {t.confirm} ({selectedDate})
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Przycisk rozwijania szczegółów przepisu */}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExpandedRecipeIds((prev) => ({
+                      ...prev,
+                      [r.id]: !prev[r.id],
+                    }))
+                  }
+                  className="w-full flex items-center justify-between px-3 py-1.5 bg-zinc-950/70 hover:bg-zinc-800/80 border border-zinc-800/80 rounded-xl text-xs font-semibold text-zinc-300 transition"
+                >
+                  <span>
+                    {isDetailsOpen
+                      ? isEn
+                        ? 'Hide recipe details'
+                        : 'Ukryj szczegóły przepisu'
+                      : isEn
+                      ? `Recipe details (${r.ingredients.length} ingredients)`
+                      : `Szczegóły przepisu (${r.ingredients.length} skł.)`}
+                  </span>
+                  {isDetailsOpen ? (
+                    <ChevronUp className="w-4 h-4 text-amber-400 shrink-0" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 text-amber-400 shrink-0" />
+                  )}
+                </button>
+
+                {isDetailsOpen && (
+                  <div className="bg-zinc-950/80 border border-zinc-800/80 rounded-xl p-3 space-y-3 overflow-hidden">
+                    {/* 1. Składniki pogrupowane na sekcje */}
+                    <div className="space-y-2.5">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                        {isEn ? 'Ingredients' : 'Składniki'}
+                      </p>
+
+                      {groupedIngredients.map(([secTitle, items], groupIdx) => (
+                        <div key={`${secTitle}_${groupIdx}`} className="space-y-1">
+                          {secTitle && (
+                            <p className="text-[11px] font-bold text-amber-400 pt-0.5">
+                              {secTitle}:
+                            </p>
+                          )}
+                          <ul className="text-xs text-zinc-300 space-y-1">
+                            {items.map((i) => (
+                              <li
+                                key={i.id}
+                                className="flex items-start justify-between gap-2"
+                              >
+                                <span className="break-words [overflow-wrap:anywhere] min-w-0">
+                                  {i.name}
+                                </span>
+                                <span className="text-zinc-500 shrink-0">{i.amountInGrams}g</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* 2. Instrukcja przygotowania poniżej składników */}
+                    {r.instructions && (
+                      <div className="pt-2.5 border-t border-zinc-800/80 space-y-1">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                          {isEn ? 'Instructions' : 'Przygotowanie'}
                         </p>
-                        <p className="text-zinc-400 whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed">
-                          {recipe.instructions}
+                        <p className="text-xs text-zinc-300 leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                          {r.instructions}
                         </p>
                       </div>
                     )}
                   </div>
                 )}
-
-                <button
-                  onClick={() => openCustomLogPanel(recipe)}
-                  className="w-full flex items-center justify-center gap-1.5 bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs py-2.5 rounded-xl transition"
-                >
-                  <CalendarPlus className="w-4 h-4" />
-                  Dodaj do jadłospisu
-                </button>
               </div>
             );
           })}
