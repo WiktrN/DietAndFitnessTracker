@@ -21,67 +21,69 @@ public class NutritionController : ControllerBase
     }
 
     [HttpPost("estimate")]
-    public async Task<ActionResult<EstimatedMealResponseDto>> EstimateMeal([FromBody] EstimateMealRequestDto dto)
+    public async Task<ActionResult<EstimatedMealResponseDto>> EstimateMeal(
+        [FromBody] EstimateMealRequestDto request,
+        [FromHeader(Name = "X-Groq-Api-Key")] string? customGroqKey = null,
+        [FromHeader(Name = "X-Tavily-Api-Key")] string? customTavilyKey = null)
     {
-        if (string.IsNullOrWhiteSpace(dto.Text))
+        if (string.IsNullOrWhiteSpace(request.Text))
         {
             return BadRequest("Opis posiłku nie może być pusty.");
         }
 
-        var customGroqKey = Request.Headers["X-Groq-Api-Key"].FirstOrDefault();
-        var customTavilyKey = Request.Headers["X-Tavily-Api-Key"].FirstOrDefault();
-
         var result = await _nutritionAiService.EstimateMealNutritionAsync(
-            dto.Text,
+            request.Text,
             customGroqKey,
             customTavilyKey);
 
         if (result == null)
         {
-            return StatusCode(500, "Nie udało się przetworzyć posiłku przez AI.");
+            return StatusCode(502, "Nie udało się uzyskać poprawnej odpowiedzi z modelu AI.");
         }
 
         return Ok(result);
     }
 
     [HttpPost("estimate-and-log")]
-    public async Task<ActionResult<EstimatedAndLoggedMealResponseDto>> EstimateAndLogMeal([FromBody] EstimateAndLogRequestDto dto)
+    public async Task<ActionResult<EstimatedAndLoggedMealResponseDto>> EstimateAndLogMeal(
+        [FromBody] EstimateAndLogRequestDto request,
+        [FromHeader(Name = "X-Groq-Api-Key")] string? customGroqKey = null,
+        [FromHeader(Name = "X-Tavily-Api-Key")] string? customTavilyKey = null)
     {
-        if (string.IsNullOrWhiteSpace(dto.Text))
+        if (string.IsNullOrWhiteSpace(request.Text))
         {
             return BadRequest("Opis posiłku nie może być pusty.");
         }
 
-        var customGroqKey = Request.Headers["X-Groq-Api-Key"].FirstOrDefault();
-        var customTavilyKey = Request.Headers["X-Tavily-Api-Key"].FirstOrDefault();
-
-        var estimated = await _nutritionAiService.EstimateMealNutritionAsync(
-            dto.Text,
+        var estimate = await _nutritionAiService.EstimateMealNutritionAsync(
+            request.Text,
             customGroqKey,
             customTavilyKey);
 
-        if (estimated == null)
+        if (estimate == null)
         {
-            return StatusCode(500, "Nie udało się przetworzyć posiłku przez AI.");
+            return StatusCode(502, "Nie udało się uzyskać poprawnej odpowiedzi z modelu AI.");
         }
 
-        var category = string.IsNullOrWhiteSpace(dto.MealCategory) ? "Posiłek" : dto.MealCategory.Trim();
+        var targetDate = (request.Date ?? DateTime.UtcNow).Date;
 
         var mealLog = new MealLog
         {
-            MealName = estimated.MealName.Trim(),
-            TotalCalories = estimated.TotalCalories,
-            TotalProtein = estimated.TotalProtein,
-            TotalCarbs = estimated.TotalCarbs,
-            TotalFat = estimated.TotalFat,
-            Date = dto.Date?.ToUniversalTime() ?? DateTime.UtcNow,
-            MealCategory = category
+            Date = targetDate,
+            MealCategory = string.IsNullOrWhiteSpace(request.MealCategory)
+                ? "Posiłek"
+                : request.MealCategory.Trim(),
+            MealName = estimate.MealName,
+            TotalCalories = estimate.TotalCalories,
+            TotalProtein = estimate.TotalProtein,
+            TotalCarbs = estimate.TotalCarbs,
+            TotalFat = estimate.TotalFat
         };
 
         _context.MealLogs.Add(mealLog);
         await _context.SaveChangesAsync();
 
-        var response = new EstimatedAndLoggedMealResponseDto(
+        return Ok(new EstimatedAndLoggedMealResponseDto(
             MealLogId: mealLog.Id,
             Date: mealLog.Date,
             MealCategory: mealLog.MealCategory,
@@ -90,54 +92,62 @@ public class NutritionController : ControllerBase
             TotalProtein: mealLog.TotalProtein,
             TotalCarbs: mealLog.TotalCarbs,
             TotalFat: mealLog.TotalFat,
-            Items: estimated.Items
-        );
+            Items: estimate.Items
+        ));
+    }
 
-        return Created($"/api/meallogs/{mealLog.Id}", response);
+    [HttpPost("suggest-meals")]
+    public async Task<ActionResult<SuggestMealsResponseDto>> SuggestMeals(
+        [FromBody] SuggestMealsRequestDto request,
+        [FromHeader(Name = "X-Groq-Api-Key")] string? customGroqKey = null)
+    {
+        if (request.Targets == null || request.Targets.Count == 0)
+        {
+            return BadRequest("Wybierz przynajmniej jedną porę posiłku do uzupełnienia.");
+        }
+
+        var result = await _nutritionAiService.SuggestMealsForRemainingMacrosAsync(
+            request,
+            customGroqKey);
+
+        return Ok(result);
     }
 
     [HttpGet("streak")]
-    public async Task<ActionResult<object>> GetLoggingStreak([FromQuery] string? referenceDate = null)
+    public async Task<ActionResult<object>> GetLoggingStreak([FromQuery] DateTime? referenceDate = null)
     {
-        var allDates = await _context.MealLogs
+        var today = (referenceDate ?? DateTime.UtcNow).Date;
+
+        var loggedDates = await _context.MealLogs
             .AsNoTracking()
-            .Select(m => DateOnly.FromDateTime(m.Date))
+            .Where(m => m.Date <= today)
+            .Select(m => m.Date.Date)
             .Distinct()
+            .OrderByDescending(d => d)
             .ToListAsync();
 
-        var loggedSet = new HashSet<DateOnly>(allDates);
-        var today = DateOnly.FromDateTime(DateTime.UtcNow);
-        var refDay = DateOnly.TryParse(referenceDate, out var parsed) ? parsed : today;
-
-        // Liczymy ciągłość wstecz od dnia odniesienia (jeśli dziś jeszcze pusto, sprawdzamy od wczoraj)
-        var cursor = loggedSet.Contains(refDay) ? refDay : refDay.AddDays(-1);
-        int currentStreak = 0;
-
-        while (loggedSet.Contains(cursor))
+        if (loggedDates.Count == 0)
         {
-            currentStreak++;
-            cursor = cursor.AddDays(-1);
+            return Ok(new { currentStreak = 0, loggedToday = false });
         }
 
-        // Najdłuższy rekord w historii
-        int longestStreak = 0;
-        int temp = 0;
-        foreach (var d in allDates.OrderBy(x => x))
-        {
-            if (loggedSet.Contains(d.AddDays(-1)))
-                temp++;
-            else
-                temp = 1;
+        bool loggedToday = loggedDates[0] == today;
+        int streak = 0;
+        DateTime expectedDate = loggedToday ? today : today.AddDays(-1);
 
-            if (temp > longestStreak)
-                longestStreak = temp;
+        foreach (var date in loggedDates)
+        {
+            if (date == expectedDate)
+            {
+                streak++;
+                expectedDate = expectedDate.AddDays(-1);
+            }
+            else if (date < expectedDate)
+            {
+                break;
+            }
         }
 
-        return Ok(new
-        {
-            currentStreak,
-            longestStreak,
-            totalLoggedDays = loggedSet.Count
-        });
+        return Ok(new { currentStreak = streak, loggedToday });
     }
 }

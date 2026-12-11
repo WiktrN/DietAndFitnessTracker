@@ -27,6 +27,18 @@ builder.Services.AddCors(options =>
 
 var app = builder.Build();
 
+using (var scope = app.Services.CreateScope())
+{
+    var db = scope.ServiceProvider.GetRequiredService<NutriDbContext>();
+    await db.Database.ExecuteSqlRawAsync(@"
+        CREATE TABLE IF NOT EXISTS FridgeItems (
+            Id INTEGER PRIMARY KEY AUTOINCREMENT,
+            Name TEXT NOT NULL,
+            QuantityInfo TEXT NULL,
+            UpdatedAt TEXT NOT NULL
+        );");
+}
+
 app.UseExceptionHandler();
 
 if (app.Environment.IsDevelopment())

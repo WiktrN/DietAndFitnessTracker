@@ -8,4 +8,8 @@ public interface INutritionAiService
         string userMealText,
         string? customGroqKey = null,
         string? customTavilyKey = null);
+
+    Task<SuggestMealsResponseDto> SuggestMealsForRemainingMacrosAsync(
+        SuggestMealsRequestDto request,
+        string? customGroqKey = null);
 }

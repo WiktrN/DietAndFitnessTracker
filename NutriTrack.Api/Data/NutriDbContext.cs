@@ -17,4 +17,5 @@ public class NutriDbContext : DbContext
     public DbSet<WorkoutTemplateExercise> WorkoutTemplateExercises => Set<WorkoutTemplateExercise>();
     public DbSet<WorkoutSession> WorkoutSessions => Set<WorkoutSession>();
     public DbSet<ExerciseSetLog> ExerciseSetLogs => Set<ExerciseSetLog>();
+    public DbSet<FridgeItem> FridgeItems => Set<FridgeItem>();
 }

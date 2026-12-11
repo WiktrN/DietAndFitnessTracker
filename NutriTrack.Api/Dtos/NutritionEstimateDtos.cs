@@ -37,3 +37,37 @@ public record EstimatedAndLoggedMealResponseDto(
     double TotalFat,
     List<EstimatedItemDto> Items
 );
+
+// --- DORADCA POSIŁKÓW AI (UZUPEŁNIANIE BRAKUJĄCEGO MAKRO) ---
+
+public record MealSlotTargetDto(
+    string MealCategory,
+    double TargetCalories,
+    double TargetProtein,
+    double TargetCarbs,
+    double TargetFat
+);
+
+public record SuggestMealsRequestDto(
+    List<MealSlotTargetDto> Targets,
+    bool UseFridge = true,
+    bool UseSavedRecipes = true,
+    string? PreferencesNote = null
+);
+
+public record SuggestedMealDto(
+    string MealCategory,
+    string MealName,
+    string SourceType, // "saved_recipe" | "fridge" | "new"
+    string? BasedOnRecipeName,
+    string? Instructions,
+    double TotalCalories,
+    double TotalProtein,
+    double TotalCarbs,
+    double TotalFat,
+    List<EstimatedItemDto> Items
+);
+
+public record SuggestMealsResponseDto(
+    List<SuggestedMealDto> Suggestions
+);
