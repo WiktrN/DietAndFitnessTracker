@@ -1,7 +1,7 @@
 services:
   api:
     build:
-      context: ./NutriTrack.Api
+      context: ./FittioMe.Api
       dockerfile: Dockerfile
     container_name: fittiome-api
     restart: unless-stopped
@@ -18,7 +18,7 @@ services:
 
   web:
     build:
-      context: ./NutriTrack.Web
+      context: ./FittioMe.Web
       dockerfile: Dockerfile
     container_name: fittiome-web
     restart: unless-stopped
