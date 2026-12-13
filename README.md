@@ -1,2 +1,94 @@
-# DietAndFitnessTracker
-Self-hosted nutrition, recipes and fitness tracker built with ASP.NET Core Web API
+# FittioMe — Diet & Fitness Tracker
+
+A full-stack, self-hosted web application for tracking daily macronutrient intake, managing custom recipes and pantry inventory, and logging strength training workouts with an integrated rest timer. Built with an ASP.NET Core backend and a React + TypeScript Progressive Web App (PWA) frontend for seamless off-site mobile usage on iOS and Android.
+
+---
+
+## Features
+
+* **Daily Nutrition & Macro Tracking:** Log meals across Breakfast, Lunch, Dinner, and Snacks with real-time progress tracking for calories, protein, carbohydrates, and fats.
+* **AI Meal & Macro Recommendations:** Generate meal suggestions tailored to remaining daily macronutrient targets using Groq LLM inference (`openai/gpt-oss-120b`) and Tavily search integration.
+* **Recipe & Pantry Inventory:** Create, categorize, and store custom recipes with step-by-step preparation instructions and a fridge/pantry drawer (`FridgeDrawer`) for tracking available ingredients.
+* **Strength Workout Logger & Rest Timer:** Log sets, reps, and weights during workouts with a built-in rest countdown timer powered by the Web Audio API for reliable audio alerts on mobile browsers (including iOS Safari).
+* **Mobile PWA & Remote Access:** Installable on iOS and Android home screens in full-screen standalone mode and accessible outside the local network via Tailscale VPN.
+
+---
+
+## Tech Stack
+
+* **Backend:** C#, ASP.NET Core Web API, Entity Framework Core, SQLite, Scalar (OpenAPI documentation)
+* **Frontend:** React, TypeScript, Vite, CSS3, Web Audio API
+* **AI & Search Services:** Groq API, Tavily API
+* **Infrastructure & Deployment:** Docker, Docker Compose, Nginx, Tailscale
+
+---
+
+## Project Structure
+
+```text
+DietAndFitnessTracker/
+├── FittioMe.Api/           # ASP.NET Core Web API, EF Core DbContext & AI services
+│   ├── Controllers/        # REST API endpoints
+│   ├── Data/               # NutriDbContext & SQLite configuration
+│   ├── Services/           # Nutrition AI & business logic services
+│   └── appsettings.json    # Database connection string & AiConfig template
+├── FittioMe.Web/           # React + TypeScript SPA, PWA manifest & Nginx config
+│   ├── public/             # Static assets, manifest.json, apple-touch-icon.png
+│   └── src/                # Components (WorkoutTab, NutritionTab, RecipesTab, FridgeDrawer)
+├── docker-compose.yml      # Multi-container orchestration (API + Web)
+└── .env.example            # Environment variables template for Docker Compose
+```
+
+---
+
+## Getting Started
+
+### Prerequisites
+
+* [Docker](https://www.docker.com/) & Docker Compose installed on the host machine
+* Free API keys from [Groq Console](https://console.groq.com/) and [Tavily](https://tavily.com/)
+
+### Quick Start (Single Command)
+
+1. **Clone the repository:**
+   ```bash
+   git clone https://github.com/WiktrN/DietAndFitnessTracker.git
+   cd DietAndFitnessTracker
+   ```
+
+2. **Configure API keys in one place:**
+   Copy the example environment file to `.env` in the root directory:
+   ```bash
+   cp .env.example .env
+   ```
+   Open `.env` and set your API keys (mapped to `AiConfig__ApiKey` and `AiConfig__TavilyApiKey` in `FittioMe.Api/appsettings.json`):
+   ```env
+   AiConfig__ApiKey=your_groq_api_key_here
+   AiConfig__TavilyApiKey=your_tavily_api_key_here
+   ```
+
+3. **Build and start the application:**
+   ```bash
+   docker compose up -d --build
+   ```
+
+4. **Access the application:**
+   * **Web App:** `http://localhost:<WEB_PORT>` (check mapped port via `docker compose ps` or `docker-compose.yml`)
+   * **API Docs (Scalar UI in Development):** `http://localhost:<API_PORT>/scalar/v1`
+
+---
+
+## Mobile PWA & Remote Access (Tailscale)
+
+To use FittioMe at the gym over cellular data (LTE/5G) without exposing ports to the public internet:
+
+1. Install and sign in to **Tailscale** on both your Docker host machine and your smartphone (iOS / Android).
+2. Ensure your host machine does not enter sleep mode while you are away.
+3. Open `http://<HOST_TAILSCALE_IP>:<WEB_PORT>` in Safari (iOS) or Chrome (Android).
+4. Add the page to your Home Screen (**Share -> Add to Home Screen** on iOS, or **Menu -> Install App** on Android) to launch FittioMe in full-screen standalone mode.
+
+---
+
+## License
+
+This project is licensed under the terms of the `LICENSE` file included in the repository.
