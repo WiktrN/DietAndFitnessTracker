@@ -15,7 +15,7 @@ import type {
   LoggingStreakResponse,
 } from '../types/api';
 
-const API_BASE_URL = 'https://localhost:7281/api';
+const API_BASE_URL = import.meta.env.VITE_API_URL ?? '/api';
 const API_KEYS_STORAGE = 'nutritrack_custom_api_keys_v1';
 
 export interface CustomApiKeys {

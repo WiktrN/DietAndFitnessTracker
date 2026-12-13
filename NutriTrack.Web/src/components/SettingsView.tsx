@@ -257,7 +257,7 @@ export function SettingsView({
       const a = document.createElement('a');
       const stamp = new Date().toISOString().split('T')[0];
       a.href = url;
-      a.download = `nutritrack-backup-${stamp}.json`;
+      a.download = `fittiome-backup-${stamp}.json`;
       a.click();
       URL.revokeObjectURL(url);
       showToast(isEn ? 'JSON backup downloaded!' : 'Pobrano kopię zapasową JSON!');
@@ -339,6 +339,8 @@ export function SettingsView({
     shortTitle: string;
     subtitle: string;
     icon: React.ReactNode;
+    iconWrapperClass: string;
+    cardHoverClass: string;
   }[] = [
     {
       id: 'macros',
@@ -347,7 +349,9 @@ export function SettingsView({
       subtitle: isEn
         ? 'Calories, protein, carbs, fats and effective date'
         : 'Kalorie, białko, węglowodany, tłuszcze i data obowiązywania',
-      icon: <Target className="w-5 h-5 text-zinc-200" />,
+      icon: <Target className="w-5 h-5 text-emerald-400" />,
+      iconWrapperClass: 'bg-emerald-500/15 border-emerald-500/35',
+      cardHoverClass: 'hover:border-emerald-500/40',
     },
     {
       id: 'meals',
@@ -356,7 +360,9 @@ export function SettingsView({
       subtitle: isEn
         ? 'Visibility, ordering and custom meal times'
         : 'Widoczność, kolejność oraz własne pory posiłków',
-      icon: <Utensils className="w-5 h-5 text-zinc-200" />,
+      icon: <Utensils className="w-5 h-5 text-amber-400" />,
+      iconWrapperClass: 'bg-amber-500/15 border-amber-500/35',
+      cardHoverClass: 'hover:border-amber-500/40',
     },
     {
       id: 'appearance',
@@ -365,7 +371,9 @@ export function SettingsView({
       subtitle: isEn
         ? 'Language PL/EN, light or dark theme, font size and bold text'
         : 'Język PL/EN, motyw jasny lub ciemny, rozmiar czcionki i pogrubienie',
-      icon: <Sliders className="w-5 h-5 text-zinc-200" />,
+      icon: <Sliders className="w-5 h-5 text-violet-400" />,
+      iconWrapperClass: 'bg-violet-500/15 border-violet-500/35',
+      cardHoverClass: 'hover:border-violet-500/40',
     },
     {
       id: 'sound',
@@ -374,7 +382,9 @@ export function SettingsView({
       subtitle: isEn
         ? 'Rest timer alerts between workout sets'
         : 'Powiadomienia o zakończeniu przerwy między seriami',
-      icon: <Volume2 className="w-5 h-5 text-zinc-200" />,
+      icon: <Volume2 className="w-5 h-5 text-sky-400" />,
+      iconWrapperClass: 'bg-sky-500/15 border-sky-500/35',
+      cardHoverClass: 'hover:border-sky-500/40',
     },
     {
       id: 'data',
@@ -383,7 +393,9 @@ export function SettingsView({
       subtitle: isEn
         ? 'Groq / Tavily keys, backup export/import and tab cleanup'
         : 'Klucze Groq / Tavily, eksport/import kopii oraz reset zakładek',
-      icon: <Database className="w-5 h-5 text-zinc-200" />,
+      icon: <Database className="w-5 h-5 text-rose-400" />,
+      iconWrapperClass: 'bg-rose-500/15 border-rose-500/35',
+      cardHoverClass: 'hover:border-rose-500/40',
     },
   ];
 
@@ -411,7 +423,7 @@ export function SettingsView({
           }}
           className="inline-flex items-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 font-semibold text-xs px-2.5 py-1.5 rounded-xl whitespace-nowrap shrink-0"
         >
-          <ArrowLeft className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
+          <ArrowLeft className="w-3.5 h-3.5 text-amber-400 shrink-0" />
           <span>
             {activeSection
               ? isEn
@@ -424,13 +436,13 @@ export function SettingsView({
         </button>
 
         <h2 className="text-sm font-bold text-white flex items-center gap-1.5 truncate">
-          <Settings className="w-4 h-4 text-zinc-300 shrink-0" />
+          <Settings className="w-4 h-4 text-amber-400 shrink-0" />
           <span className="truncate">{currentSectionTitle}</span>
         </h2>
       </div>
 
       {toastMsg && (
-        <div className="bg-zinc-900 border border-zinc-700 text-zinc-100 text-xs rounded-xl p-3 flex items-center gap-2">
+        <div className="bg-emerald-950/60 border border-emerald-700/60 text-emerald-200 text-xs rounded-xl p-3 flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
           <span>{toastMsg}</span>
         </div>
@@ -449,10 +461,12 @@ export function SettingsView({
               key={card.id}
               type="button"
               onClick={() => setActiveSection(card.id)}
-              className="w-full text-left bg-zinc-900 hover:bg-zinc-800/80 border border-zinc-800 rounded-2xl p-4 flex items-center justify-between gap-3 transition"
+              className={`w-full text-left bg-zinc-900 hover:bg-zinc-800/80 border border-zinc-800 ${card.cardHoverClass} rounded-2xl p-4 flex items-center justify-between gap-3 transition`}
             >
               <div className="flex items-center gap-3.5 min-w-0">
-                <div className="w-10 h-10 rounded-xl bg-zinc-950 border border-zinc-800 flex items-center justify-center shrink-0">
+                <div
+                  className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${card.iconWrapperClass}`}
+                >
                   {card.icon}
                 </div>
                 <div className="min-w-0">
@@ -471,11 +485,11 @@ export function SettingsView({
       {activeSection === 'macros' && (
         <form
           onSubmit={handleSaveGoal}
-          className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3"
+          className="bg-zinc-900 border border-emerald-500/25 rounded-2xl p-4 space-y-3"
         >
           <div className="flex items-center justify-between flex-wrap gap-2">
             <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
-              <Target className="w-4 h-4 text-zinc-300" />
+              <Target className="w-4 h-4 text-emerald-400" />
               {isEn ? 'Daily macro goal' : 'Dzienny cel makroskładników'}
             </h3>
             <div className="flex items-center gap-1.5 text-xs">
@@ -486,14 +500,14 @@ export function SettingsView({
                 onChange={(e) =>
                   setGoalForm({ ...goalForm, effectiveFrom: e.target.value })
                 }
-                className="bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1 text-xs text-zinc-200"
+                className="bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1 text-xs text-zinc-200 focus:outline-none focus:border-emerald-500"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             <div>
-              <label className="block text-xs text-zinc-400 mb-1">
+              <label className="block text-xs text-emerald-400 font-semibold mb-1">
                 {isEn ? 'Calories (kcal)' : 'Kalorie (kcal)'}
               </label>
               <input
@@ -502,11 +516,11 @@ export function SettingsView({
                 onChange={(e) =>
                   setGoalForm({ ...goalForm, targetCalories: Number(e.target.value) })
                 }
-                className="no-spinner w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm text-white"
+                className="no-spinner w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500"
               />
             </div>
             <div>
-              <label className="block text-xs text-zinc-400 mb-1">
+              <label className="block text-xs text-sky-400 font-semibold mb-1">
                 {isEn ? 'Protein (g)' : 'Białko (g)'}
               </label>
               <input
@@ -515,11 +529,11 @@ export function SettingsView({
                 onChange={(e) =>
                   setGoalForm({ ...goalForm, targetProtein: Number(e.target.value) })
                 }
-                className="no-spinner w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm text-white"
+                className="no-spinner w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-sky-500"
               />
             </div>
             <div>
-              <label className="block text-xs text-zinc-400 mb-1">
+              <label className="block text-xs text-amber-400 font-semibold mb-1">
                 {isEn ? 'Carbs (g)' : 'Węgle (g)'}
               </label>
               <input
@@ -528,11 +542,11 @@ export function SettingsView({
                 onChange={(e) =>
                   setGoalForm({ ...goalForm, targetCarbs: Number(e.target.value) })
                 }
-                className="no-spinner w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm text-white"
+                className="no-spinner w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500"
               />
             </div>
             <div>
-              <label className="block text-xs text-zinc-400 mb-1">
+              <label className="block text-xs text-rose-400 font-semibold mb-1">
                 {isEn ? 'Fat (g)' : 'Tłuszcze (g)'}
               </label>
               <input
@@ -541,7 +555,7 @@ export function SettingsView({
                 onChange={(e) =>
                   setGoalForm({ ...goalForm, targetFat: Number(e.target.value) })
                 }
-                className="no-spinner w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm text-white"
+                className="no-spinner w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-rose-500"
               />
             </div>
           </div>
@@ -549,7 +563,7 @@ export function SettingsView({
           <div className="flex justify-end pt-1">
             <button
               type="submit"
-              className="bg-zinc-200 hover:bg-white text-zinc-950 font-bold text-xs px-4 py-2 rounded-xl transition"
+              className="bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold text-xs px-4 py-2 rounded-xl transition"
             >
               {isEn ? 'Save macro goals' : 'Zapisz cele makro'}
             </button>
@@ -558,10 +572,10 @@ export function SettingsView({
       )}
 
       {activeSection === 'meals' && (
-        <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3">
+        <div className="bg-zinc-900 border border-amber-500/25 rounded-2xl p-4 space-y-3">
           <div>
             <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
-              <Utensils className="w-4 h-4 text-zinc-300" />
+              <Utensils className="w-4 h-4 text-amber-400" />
               {isEn ? 'Meal slots in Meal Plan' : 'Posiłki w zakładce „Jadłospis”'}
             </h3>
             <p className="text-xs text-zinc-400 mt-1">
@@ -582,7 +596,7 @@ export function SettingsView({
                     type="checkbox"
                     checked={slot.enabled}
                     onChange={() => toggleSlot(slot.id)}
-                    className="w-4 h-4 accent-zinc-200 rounded"
+                    className="w-4 h-4 accent-amber-500 rounded"
                   />
                   <span
                     className={`text-xs font-semibold ${
@@ -637,11 +651,11 @@ export function SettingsView({
                   ? 'New meal slot name (e.g. Pre-workout)'
                   : 'Nazwa nowego posiłku (np. Przedtreningowy)'
               }
-              className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white"
+              className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
             />
             <button
               type="submit"
-              className="inline-flex items-center gap-1 bg-zinc-200 hover:bg-white text-zinc-950 font-bold text-xs px-3.5 py-2 rounded-xl transition"
+              className="inline-flex items-center gap-1 bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs px-3.5 py-2 rounded-xl transition"
             >
               <Plus className="w-4 h-4" />
               {isEn ? 'Add' : 'Dodaj'}
@@ -651,10 +665,10 @@ export function SettingsView({
       )}
 
       {activeSection === 'appearance' && (
-        <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-5">
+        <div className="bg-zinc-900 border border-violet-500/25 rounded-2xl p-4 space-y-5">
           <div>
             <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
-              <Globe className="w-4 h-4 text-zinc-300" />
+              <Globe className="w-4 h-4 text-violet-400" />
               {isEn ? 'Interface language' : 'Język interfejsu'}
             </h3>
             <p className="text-xs text-zinc-400 mt-0.5">
@@ -668,7 +682,7 @@ export function SettingsView({
                 onClick={() => setLang('pl')}
                 className={`py-2.5 rounded-xl text-xs font-bold border transition ${
                   lang === 'pl'
-                    ? 'bg-zinc-200 text-zinc-950 border-zinc-200'
+                    ? 'bg-violet-500 text-white border-violet-500'
                     : 'bg-zinc-950 text-zinc-300 border-zinc-800 hover:text-white'
                 }`}
               >
@@ -679,7 +693,7 @@ export function SettingsView({
                 onClick={() => setLang('en')}
                 className={`py-2.5 rounded-xl text-xs font-bold border transition ${
                   lang === 'en'
-                    ? 'bg-zinc-200 text-zinc-950 border-zinc-200'
+                    ? 'bg-violet-500 text-white border-violet-500'
                     : 'bg-zinc-950 text-zinc-300 border-zinc-800 hover:text-white'
                 }`}
               >
@@ -703,7 +717,7 @@ export function SettingsView({
                 onClick={() => updateAppearance({ ...appearance, theme: 'dark' })}
                 className={`flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-bold border transition ${
                   appearance.theme === 'dark'
-                    ? 'bg-zinc-200 text-zinc-950 border-zinc-200'
+                    ? 'bg-violet-500 text-white border-violet-500'
                     : 'bg-zinc-950 text-zinc-300 border-zinc-800'
                 }`}
               >
@@ -715,7 +729,7 @@ export function SettingsView({
                 onClick={() => updateAppearance({ ...appearance, theme: 'light' })}
                 className={`flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-bold border transition ${
                   appearance.theme === 'light'
-                    ? 'bg-zinc-200 text-zinc-950 border-zinc-200'
+                    ? 'bg-violet-500 text-white border-violet-500'
                     : 'bg-zinc-950 text-zinc-300 border-zinc-800'
                 }`}
               >
@@ -728,10 +742,10 @@ export function SettingsView({
           <div className="pt-4 border-t border-zinc-800 space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
-                <Type className="w-4 h-4 text-zinc-300" />
+                <Type className="w-4 h-4 text-violet-400" />
                 {isEn ? 'Text size' : 'Rozmiar tekstu'}
               </h3>
-              <span className="text-xs font-semibold text-zinc-200 bg-zinc-950 border border-zinc-800 px-2.5 py-1 rounded-lg">
+              <span className="text-xs font-semibold text-violet-300 bg-violet-500/15 border border-violet-500/30 px-2.5 py-1 rounded-lg">
                 {fontScaleSteps[currentFontIndex].label}
               </span>
             </div>
@@ -751,7 +765,7 @@ export function SettingsView({
                     fontScale: fontScaleSteps[idx].id,
                   });
                 }}
-                className="w-full accent-zinc-200 cursor-pointer h-2 bg-zinc-800 rounded-lg"
+                className="w-full accent-violet-500 cursor-pointer h-2 bg-zinc-800 rounded-lg"
               />
               <span className="text-lg font-bold text-white">A</span>
             </div>
@@ -761,7 +775,7 @@ export function SettingsView({
                 <span
                   key={step.id}
                   className={
-                    step.id === appearance.fontScale ? 'text-zinc-200 font-semibold' : ''
+                    step.id === appearance.fontScale ? 'text-violet-300 font-semibold' : ''
                   }
                 >
                   {step.label}
@@ -773,7 +787,7 @@ export function SettingsView({
           <div className="pt-4 border-t border-zinc-800 flex items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
-                <Bold className="w-4 h-4 text-zinc-300" />
+                <Bold className="w-4 h-4 text-violet-400" />
                 {isEn ? 'Bold text' : 'Pogrubienie tekstu'}
               </h3>
               <p className="text-xs text-zinc-400">
@@ -788,18 +802,18 @@ export function SettingsView({
               onChange={(e) =>
                 updateAppearance({ ...appearance, boldText: e.target.checked })
               }
-              className="w-5 h-5 accent-zinc-200 rounded shrink-0"
+              className="w-5 h-5 accent-violet-500 rounded shrink-0"
             />
           </div>
         </div>
       )}
 
       {activeSection === 'sound' && (
-        <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-4">
+        <div className="bg-zinc-900 border border-sky-500/25 rounded-2xl p-4 space-y-4">
           <div className="flex items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
-                <Volume2 className="w-4 h-4 text-zinc-300" />
+                <Volume2 className="w-4 h-4 text-sky-400" />
                 {isEn ? 'Rest finished sound' : 'Dźwięk końca przerwy'}
               </h3>
               <p className="text-xs text-zinc-400">
@@ -812,14 +826,14 @@ export function SettingsView({
               type="checkbox"
               checked={sound.soundEnabled}
               onChange={(e) => updateSound({ ...sound, soundEnabled: e.target.checked })}
-              className="w-5 h-5 accent-zinc-200 rounded shrink-0"
+              className="w-5 h-5 accent-sky-500 rounded shrink-0"
             />
           </div>
 
           <div className="pt-3 border-t border-zinc-800 flex items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
-                <Smartphone className="w-4 h-4 text-zinc-300" />
+                <Smartphone className="w-4 h-4 text-sky-400" />
                 {isEn ? 'Phone vibration' : 'Wibracje na telefonie'}
               </h3>
               <p className="text-xs text-zinc-400">
@@ -834,7 +848,7 @@ export function SettingsView({
               onChange={(e) =>
                 updateSound({ ...sound, vibrationEnabled: e.target.checked })
               }
-              className="w-5 h-5 accent-zinc-200 rounded shrink-0"
+              className="w-5 h-5 accent-sky-500 rounded shrink-0"
             />
           </div>
         </div>
@@ -844,11 +858,11 @@ export function SettingsView({
         <div className="space-y-4">
           <form
             onSubmit={handleSaveApiKeys}
-            className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3"
+            className="bg-zinc-900 border border-violet-500/25 rounded-2xl p-4 space-y-3"
           >
             <div>
               <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
-                <KeyRound className="w-4 h-4 text-zinc-300" />
+                <KeyRound className="w-4 h-4 text-violet-400" />
                 {isEn ? 'API keys (Groq & Tavily)' : 'Klucze API (Groq oraz Tavily)'}
               </h3>
               <p className="text-xs text-zinc-400 mt-0.5">
@@ -873,7 +887,7 @@ export function SettingsView({
                         ? 'Paste Groq key or leave empty...'
                         : 'Wklej klucz Groq lub zostaw puste...'
                     }
-                    className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-white"
+                    className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-violet-500"
                   />
                   <button
                     type="button"
@@ -899,7 +913,7 @@ export function SettingsView({
                         ? 'Paste Tavily key or leave empty...'
                         : 'Wklej klucz Tavily lub zostaw puste...'
                     }
-                    className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-white"
+                    className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-violet-500"
                   />
                   <button
                     type="button"
@@ -918,17 +932,17 @@ export function SettingsView({
 
             <button
               type="submit"
-              className="w-full inline-flex items-center justify-center gap-2 bg-zinc-200 hover:bg-white text-zinc-950 font-bold text-xs py-2.5 rounded-xl transition"
+              className="w-full inline-flex items-center justify-center gap-2 bg-violet-500 hover:bg-violet-400 text-white font-bold text-xs py-2.5 rounded-xl transition"
             >
               <Save className="w-4 h-4" />
               {isEn ? 'Save API keys' : 'Zapisz klucze API'}
             </button>
           </form>
 
-          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3">
+          <div className="bg-zinc-900 border border-sky-500/25 rounded-2xl p-4 space-y-3">
             <div>
               <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
-                <Database className="w-4 h-4 text-zinc-300" />
+                <Database className="w-4 h-4 text-sky-400" />
                 {isEn ? 'Database backup (JSON)' : 'Kopia zapasowa bazy danych (JSON)'}
               </h3>
               <p className="text-xs text-zinc-400 mt-0.5">
@@ -951,7 +965,7 @@ export function SettingsView({
                 type="button"
                 disabled={backupBusy}
                 onClick={handleExportJson}
-                className="flex items-center justify-center gap-2 bg-zinc-200 hover:bg-white text-zinc-950 font-bold text-xs py-2.5 px-3 rounded-xl transition disabled:opacity-50"
+                className="flex items-center justify-center gap-2 bg-sky-500 hover:bg-sky-400 text-zinc-950 font-bold text-xs py-2.5 px-3 rounded-xl transition disabled:opacity-50"
               >
                 <Download className="w-4 h-4" />
                 {isEn ? 'Export JSON' : 'Eksportuj JSON'}
@@ -961,9 +975,9 @@ export function SettingsView({
                 type="button"
                 disabled={backupBusy}
                 onClick={() => fileInputRef.current?.click()}
-                className="flex items-center justify-center gap-2 bg-zinc-950 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 font-bold text-xs py-2.5 px-3 rounded-xl transition disabled:opacity-50"
+                className="flex items-center justify-center gap-2 bg-zinc-950 hover:bg-zinc-800 border border-sky-500/40 text-sky-300 font-bold text-xs py-2.5 px-3 rounded-xl transition disabled:opacity-50"
               >
-                <Upload className="w-4 h-4 text-zinc-300" />
+                <Upload className="w-4 h-4 text-sky-400" />
                 {isEn ? 'Import JSON' : 'Importuj JSON'}
               </button>
             </div>

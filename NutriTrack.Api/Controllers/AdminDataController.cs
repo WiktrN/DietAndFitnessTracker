@@ -37,8 +37,15 @@ public class AdminDataController : ControllerBase
     [HttpDelete("recipes")]
     public async Task<IActionResult> ClearRecipes()
     {
+        // 1. Odpinamy przepisy od wpisów w jadłospisie, żeby nie naruszyć klucza obcego (FK)
+        await _db.MealLogs
+            .Where(m => m.RecipeId != null)
+            .ExecuteUpdateAsync(s => s.SetProperty(m => m.RecipeId, (int?)null));
+
+        // 2. Usuwamy składniki i same przepisy
         await _db.Ingredients.ExecuteDeleteAsync();
         await _db.Recipes.ExecuteDeleteAsync();
+
         return NoContent();
     }
 

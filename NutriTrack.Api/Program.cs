@@ -30,6 +30,7 @@ var app = builder.Build();
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<NutriDbContext>();
+    await db.Database.EnsureCreatedAsync();
     await db.Database.ExecuteSqlRawAsync(@"
         CREATE TABLE IF NOT EXISTS FridgeItems (
             Id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -45,6 +46,7 @@ if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
     app.MapScalarApiReference();
+    app.UseHttpsRedirection();
 }
 
 app.UseCors("AllowFrontend");

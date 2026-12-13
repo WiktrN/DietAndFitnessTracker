@@ -1,0 +1,31 @@
+services:
+  api:
+    build:
+      context: ./NutriTrack.Api
+      dockerfile: Dockerfile
+    container_name: fittiome-api
+    restart: unless-stopped
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Production
+      - ConnectionStrings__DefaultConnection=Data Source=/app/data/fittiome.db
+      - AiConfig__Provider=${AI_PROVIDER:-Groq}
+      - AiConfig__BaseUrl=${AI_BASE_URL:-https://api.groq.com/openai/v1/chat/completions}
+      - AiConfig__Model=${AI_MODEL:-openai/gpt-oss-120b}
+      - AiConfig__ApiKey=${GROQ_API_KEY:-}
+      - AiConfig__TavilyApiKey=${TAVILY_API_KEY:-}
+    volumes:
+      - fittiome_data:/app/data
+
+  web:
+    build:
+      context: ./NutriTrack.Web
+      dockerfile: Dockerfile
+    container_name: fittiome-web
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-8080}:80"
+    depends_on:
+      - api
+
+volumes:
+  fittiome_data:
