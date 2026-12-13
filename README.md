@@ -78,6 +78,18 @@ DietAndFitnessTracker/
 
 ---
 
+### API Keys Configuration (Server-Wide vs. Per-Device)
+
+FittioMe supports two ways of providing Groq and Tavily API credentials:
+
+1. **Global / Server-Side (Recommended for Multi-Device Use):**
+   Configure the keys once in the root `.env` file before starting the Docker containers. This makes AI meal recommendations available across all connected devices (desktop, iOS, Android) automatically:
+   ```env
+   AiConfig__ApiKey=your_groq_api_key_here
+   AiConfig__TavilyApiKey=your_tavily_api_key_here
+
+---
+
 ## Mobile PWA & Remote Access (Tailscale)
 
 To use FittioMe at the gym over cellular data (LTE/5G) without exposing ports to the public internet:
