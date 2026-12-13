@@ -21,6 +21,7 @@ import {
 import { api } from '../services/api';
 import { UnifiedCalendar, type CalendarDayVariant } from './UnifiedCalendar';
 import { translations, useLanguage } from '../utils/i18n';
+import { INGREDIENT_UNITS, translateUnit } from '../utils/units';
 import type { MealSlotConfig } from './SettingsView';
 import type {
   DailyCalendarStatus,
@@ -30,20 +31,6 @@ import type {
   RecipeResponse,
   SuggestedMeal,
 } from '../types/api';
-
-const MEAL_UNITS = [
-  'g',
-  'ml',
-  'kg',
-  'l',
-  'szt.',
-  'łyżka',
-  'łyżeczka',
-  'szklanka',
-  'miarka',
-  'oz',
-  'gal',
-] as const;
 
 const RECIPE_CATEGORIES = [
   'Śniadania',
@@ -118,16 +105,6 @@ export function NutritionTab({
     if (lower === 'wyroby słodkie') return 'Sweet treats';
     if (lower === 'przekąski') return 'Snacks';
     return cat;
-  };
-
-  const translateUnit = (u: string) => {
-    if (!isEn) return u;
-    if (u === 'szt.') return 'pcs';
-    if (u === 'łyżka') return 'tbsp';
-    if (u === 'łyżeczka') return 'tsp';
-    if (u === 'szklanka') return 'cup';
-    if (u === 'miarka') return 'scoop';
-    return u;
   };
 
   const today = useMemo(() => new Date(), []);
@@ -1139,7 +1116,6 @@ export function NutritionTab({
                     </p>
                   </div>
 
-                  {/* Tylko AI oraz + (dodawanie z przepisów przeniesione w całości do zakładki Przepisy) */}
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
@@ -1194,8 +1170,39 @@ export function NutritionTab({
                     )}
 
                     {tableRows.map((row, idx) => (
-                      <div key={idx} className="grid grid-cols-12 gap-1.5 items-center">
-                        <div className="col-span-5 flex">
+                      <div
+                        key={idx}
+                        className="bg-zinc-900/60 border border-zinc-800/80 rounded-xl p-2 space-y-1.5 sm:bg-transparent sm:border-0 sm:p-0 sm:space-y-0 sm:flex sm:items-center sm:gap-1.5"
+                      >
+                        <div className="flex items-center gap-1.5 sm:flex-1 sm:order-2">
+                          <input
+                            type="text"
+                            maxLength={60}
+                            value={row.productName}
+                            onChange={(e) => {
+                              const copy = [...tableRows];
+                              copy[idx].productName = e.target.value;
+                              setTableRows(copy);
+                              if (aiFormError) setAiFormError(null);
+                            }}
+                            placeholder={t.ingredientPlaceholder}
+                            className="flex-1 min-w-0 bg-zinc-900 border border-zinc-800 rounded-xl px-2.5 py-2 text-xs text-zinc-100 focus:outline-none focus:border-violet-500"
+                          />
+                          {tableRows.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTableRows(tableRows.filter((_, i) => i !== idx));
+                                setAiFormError(null);
+                              }}
+                              className="p-1.5 text-zinc-500 hover:text-red-400 shrink-0 sm:hidden"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1.5 sm:w-44 sm:shrink-0 sm:order-1">
                           <input
                             type="number"
                             inputMode="decimal"
@@ -1209,7 +1216,7 @@ export function NutritionTab({
                               setTableRows(copy);
                             }}
                             placeholder="200"
-                            className="no-spinner w-full bg-zinc-900 border border-zinc-800 rounded-l-xl px-2 py-2 text-xs text-center text-white focus:outline-none focus:border-violet-500"
+                            className="no-spinner flex-1 min-w-0 bg-zinc-900 border border-zinc-800 rounded-xl px-2.5 py-2 text-xs text-center text-white focus:outline-none focus:border-violet-500"
                           />
                           <select
                             value={row.unit}
@@ -1218,45 +1225,27 @@ export function NutritionTab({
                               copy[idx].unit = e.target.value;
                               setTableRows(copy);
                             }}
-                            className="bg-zinc-900 border-y border-r border-zinc-800 rounded-r-xl px-1.5 py-2 text-xs text-zinc-300"
+                            className="w-28 sm:w-24 shrink-0 bg-zinc-900 border border-zinc-800 rounded-xl px-2 py-2 text-xs text-zinc-300"
                           >
-                            {MEAL_UNITS.map((u) => (
+                            {INGREDIENT_UNITS.map((u) => (
                               <option key={u} value={u}>
-                                {translateUnit(u)}
+                                {translateUnit(u, isEn)}
                               </option>
                             ))}
                           </select>
                         </div>
 
-                        <div className={tableRows.length > 1 ? 'col-span-6' : 'col-span-7'}>
-                          <input
-                            type="text"
-                            maxLength={60}
-                            value={row.productName}
-                            onChange={(e) => {
-                              const copy = [...tableRows];
-                              copy[idx].productName = e.target.value;
-                              setTableRows(copy);
-                              if (aiFormError) setAiFormError(null);
-                            }}
-                            placeholder={t.ingredientPlaceholder}
-                            className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-2.5 py-2 text-xs text-zinc-100 focus:outline-none focus:border-violet-500"
-                          />
-                        </div>
-
                         {tableRows.length > 1 && (
-                          <div className="col-span-1 flex justify-center">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setTableRows(tableRows.filter((_, i) => i !== idx));
-                                setAiFormError(null);
-                              }}
-                              className="p-1 text-zinc-500 hover:text-red-400"
-                            >
-                              <X className="w-4 h-4" />
-                            </button>
-                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTableRows(tableRows.filter((_, i) => i !== idx));
+                              setAiFormError(null);
+                            }}
+                            className="hidden sm:flex p-1 text-zinc-500 hover:text-red-400 shrink-0 sm:order-3"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
                         )}
                       </div>
                     ))}

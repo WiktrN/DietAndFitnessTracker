@@ -18,7 +18,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { api } from '../services/api';
-import { playRestFinishedSound } from '../utils/sound';
+import { playRestFinishedSound, unlockRestSound } from '../utils/sound';
 import { UnifiedCalendar } from './UnifiedCalendar';
 import { translations, useLanguage } from '../utils/i18n';
 import type { SetLog, WorkoutSession, WorkoutTemplate } from '../types/api';
@@ -97,6 +97,7 @@ export function WorkoutTab() {
   const [restTotal, setRestTotal] = useState<number>(0);
   const [restExerciseName, setRestExerciseName] = useState<string>('');
   const soundPlayedRef = useRef<boolean>(false);
+  const restEndTimeRef = useRef<number | null>(null);
 
   const [showNewPlanForm, setShowNewPlanForm] = useState(false);
   const [editingTemplateId, setEditingTemplateId] = useState<number | null>(null);
@@ -192,30 +193,50 @@ export function WorkoutTab() {
   }, [activeSession]);
 
   useEffect(() => {
-    if (restRemaining <= 0) return;
+    if (restRemaining <= 0 || !restEndTimeRef.current) return;
 
     const timer = setInterval(() => {
-      setRestRemaining((prev) => {
-        if (prev <= 1) {
-          if (!soundPlayedRef.current) {
-            soundPlayedRef.current = true;
-            playRestFinishedSound();
-          }
-          return 0;
+      if (!restEndTimeRef.current) return;
+      const left = Math.ceil((restEndTimeRef.current - Date.now()) / 1000);
+      if (left <= 0) {
+        restEndTimeRef.current = null;
+        if (!soundPlayedRef.current) {
+          soundPlayedRef.current = true;
+          playRestFinishedSound();
         }
-        return prev - 1;
-      });
-    }, 1000);
+        setRestRemaining(0);
+      } else {
+        setRestRemaining(left);
+      }
+    }, 250);
 
     return () => clearInterval(timer);
-  }, [restRemaining]);
+  }, [restRemaining > 0]);
 
   const startRestTimer = (seconds: number, exerciseName: string) => {
     if (seconds <= 0) return;
+    unlockRestSound();
     soundPlayedRef.current = false;
+    restEndTimeRef.current = Date.now() + seconds * 1000;
     setRestTotal(seconds);
     setRestRemaining(seconds);
     setRestExerciseName(exerciseName);
+  };
+
+  const adjustRestTimer = (deltaSeconds: number) => {
+    if (!restEndTimeRef.current) return;
+    const nextEnd = restEndTimeRef.current + deltaSeconds * 1000;
+    const nextRemaining = Math.max(0, Math.ceil((nextEnd - Date.now()) / 1000));
+    if (nextRemaining <= 0) {
+      restEndTimeRef.current = null;
+      setRestRemaining(0);
+      return;
+    }
+    restEndTimeRef.current = nextEnd;
+    setRestRemaining(nextRemaining);
+    if (deltaSeconds > 0) {
+      setRestTotal((tVal) => tVal + deltaSeconds);
+    }
   };
 
   const moveTemplate = async (index: number, direction: -1 | 1) => {
@@ -393,6 +414,10 @@ export function WorkoutTab() {
     const nextCompleted = isHistoryEditMode ? true : !set.isCompleted;
     const safeWeight = Math.min(Math.max(0, Math.round(weightKg * 10) / 10), 1000);
     const safeReps = Math.min(Math.max(0, Math.round(reps)), 250);
+
+    if (!isHistoryEditMode && nextCompleted && restSeconds > 0) {
+      unlockRestSound();
+    }
 
     try {
       const updated = await api.updateSet(set.id, {
@@ -578,6 +603,7 @@ export function WorkoutTab() {
       await api.finishSession(activeSession.id);
       setActiveSession(null);
       setUnfinishedWarningCount(null);
+      restEndTimeRef.current = null;
       setRestRemaining(0);
       await loadPlansAndActive();
     } catch (err) {
@@ -1170,7 +1196,7 @@ export function WorkoutTab() {
                 <p className="text-xs font-semibold text-white truncate">{restExerciseName}</p>
                 <div className="w-32 h-1.5 bg-zinc-800 rounded-full overflow-hidden mt-1">
                   <div
-                    className="h-full bg-sky-400 transition-all duration-1000"
+                    className="h-full bg-sky-400 transition-all duration-300"
                     style={{
                       width: `${restTotal > 0 ? (restRemaining / restTotal) * 100 : 0}%`,
                     }}
@@ -1181,22 +1207,22 @@ export function WorkoutTab() {
 
             <div className="flex items-center gap-1.5 shrink-0">
               <button
-                onClick={() => setRestRemaining((r) => Math.max(0, r - 15))}
+                onClick={() => adjustRestTimer(-15)}
                 className="px-2.5 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold rounded-lg text-zinc-200"
               >
                 -15s
               </button>
               <button
-                onClick={() => {
-                  setRestRemaining((r) => r + 15);
-                  setRestTotal((tVal) => tVal + 15);
-                }}
+                onClick={() => adjustRestTimer(15)}
                 className="px-2.5 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold rounded-lg text-zinc-200"
               >
                 +15s
               </button>
               <button
-                onClick={() => setRestRemaining(0)}
+                onClick={() => {
+                  restEndTimeRef.current = null;
+                  setRestRemaining(0);
+                }}
                 className="p-1.5 text-zinc-400 hover:text-white"
               >
                 <X className="w-4 h-4" />

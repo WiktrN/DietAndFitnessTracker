@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { api } from '../services/api';
 import { translations, useLanguage } from '../utils/i18n';
+import { INGREDIENT_UNITS, translateUnit } from '../utils/units';
 import type { MealSlotConfig } from './SettingsView';
 import type { RecipeResponse } from '../types/api';
 
@@ -31,16 +32,6 @@ const DEFAULT_CATEGORIES = [
   'Wyroby słodkie',
   'Przekąski',
 ];
-
-const INGREDIENT_UNITS = [
-  'g',
-  'ml',
-  'szt.',
-  'łyżka',
-  'łyżeczka',
-  'szklanka',
-  'miarka',
-] as const;
 
 const STORAGE_KEYS = {
   RECIPE_ORDER: 'FittioMe_recipe_order',
@@ -109,16 +100,6 @@ export function RecipesTab({ selectedDate, mealSlots, onMealLogged }: RecipesTab
     if (lower === 'wyroby słodkie') return 'Sweet treats';
     if (lower === 'przekąski') return 'Snacks';
     return cat;
-  };
-
-  const translateUnit = (u: string) => {
-    if (!isEn) return u;
-    if (u === 'szt.') return 'pcs';
-    if (u === 'łyżka') return 'tbsp';
-    if (u === 'łyżeczka') return 'tsp';
-    if (u === 'szklanka') return 'cup';
-    if (u === 'miarka') return 'scoop';
-    return u;
   };
 
   const translateSlotName = (slot: MealSlotConfig) => {
@@ -1000,8 +981,55 @@ export function RecipesTab({ selectedDate, mealSlots, onMealLogged }: RecipesTab
 
                   {section.items.map((ing, itemIdx) => (
                     <div key={itemIdx} className="space-y-1.5">
-                      <div className="flex items-center gap-1.5">
-                        <div className="flex shrink-0">
+                      <div className="bg-zinc-950/60 border border-zinc-800/80 rounded-xl p-2 space-y-1.5 sm:bg-transparent sm:border-0 sm:p-0 sm:space-y-0 sm:flex sm:items-center sm:gap-1.5">
+                        <div className="flex items-center gap-1.5 sm:flex-1 sm:order-2">
+                          <input
+                            type="text"
+                            maxLength={60}
+                            value={ing.name}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setSections((prev) =>
+                                prev.map((s, sI) =>
+                                  sI === secIdx
+                                    ? {
+                                        ...s,
+                                        items: s.items.map((it, iI) =>
+                                          iI === itemIdx ? { ...it, name: val } : it
+                                        ),
+                                      }
+                                    : s
+                                )
+                              );
+                            }}
+                            placeholder={t.ingredientPlaceholder}
+                            className="flex-1 min-w-0 bg-zinc-950 border border-zinc-800 rounded-xl px-2.5 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
+                          />
+                          {(section.items.length > 1 || sections.length > 1) && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSections((prev) =>
+                                  prev
+                                    .map((s, sI) =>
+                                      sI === secIdx
+                                        ? {
+                                            ...s,
+                                            items: s.items.filter((_, iI) => iI !== itemIdx),
+                                          }
+                                        : s
+                                    )
+                                    .filter((s) => s.items.length > 0)
+                                )
+                              }
+                              className="p-1.5 text-zinc-500 hover:text-red-400 shrink-0 sm:hidden"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1.5 sm:w-44 sm:shrink-0 sm:order-1">
                           <input
                             type="number"
                             min={0}
@@ -1023,7 +1051,7 @@ export function RecipesTab({ selectedDate, mealSlots, onMealLogged }: RecipesTab
                                 )
                               );
                             }}
-                            className="no-spinner w-14 bg-zinc-950 border border-zinc-800 rounded-l-xl px-1.5 py-2 text-xs text-center text-white focus:outline-none focus:border-amber-500"
+                            className="no-spinner flex-1 min-w-0 bg-zinc-950 border border-zinc-800 rounded-xl px-2 py-2 text-xs text-center text-white focus:outline-none focus:border-amber-500"
                           />
                           <select
                             value={ing.unit}
@@ -1042,38 +1070,15 @@ export function RecipesTab({ selectedDate, mealSlots, onMealLogged }: RecipesTab
                                 )
                               );
                             }}
-                            className="bg-zinc-950 border-y border-r border-zinc-800 rounded-r-xl px-1 py-2 text-[11px] text-zinc-300"
+                            className="w-28 sm:w-24 shrink-0 bg-zinc-950 border border-zinc-800 rounded-xl px-2 py-2 text-xs text-zinc-300"
                           >
                             {INGREDIENT_UNITS.map((u) => (
                               <option key={u} value={u}>
-                                {translateUnit(u)}
+                                {translateUnit(u, isEn)}
                               </option>
                             ))}
                           </select>
                         </div>
-
-                        <input
-                          type="text"
-                          maxLength={60}
-                          value={ing.name}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setSections((prev) =>
-                              prev.map((s, sI) =>
-                                sI === secIdx
-                                  ? {
-                                      ...s,
-                                      items: s.items.map((it, iI) =>
-                                        iI === itemIdx ? { ...it, name: val } : it
-                                      ),
-                                    }
-                                  : s
-                              )
-                            );
-                          }}
-                          placeholder={t.ingredientPlaceholder}
-                          className="flex-1 min-w-0 bg-zinc-950 border border-zinc-800 rounded-xl px-2.5 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
-                        />
 
                         {(section.items.length > 1 || sections.length > 1) && (
                           <button
@@ -1092,7 +1097,7 @@ export function RecipesTab({ selectedDate, mealSlots, onMealLogged }: RecipesTab
                                   .filter((s) => s.items.length > 0)
                               )
                             }
-                            className="p-1.5 text-zinc-500 hover:text-red-400 shrink-0"
+                            className="hidden sm:flex p-1.5 text-zinc-500 hover:text-red-400 shrink-0 sm:order-3"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -1283,7 +1288,6 @@ export function RecipesTab({ selectedDate, mealSlots, onMealLogged }: RecipesTab
             const cPerServing = Math.round((r.totalCarbs / div) * 10) / 10;
             const fPerServing = Math.round((r.totalFat / div) * 10) / 10;
 
-            // Grupowanie zapisanych składników po sectionName
             const groupedIngredients = (() => {
               const map = new Map<string, typeof r.ingredients>();
               r.ingredients.forEach((ing) => {
@@ -1304,7 +1308,6 @@ export function RecipesTab({ selectedDate, mealSlots, onMealLogged }: RecipesTab
                 key={r.id}
                 className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-2.5 overflow-hidden"
               >
-                {/* Górny wiersz: Nazwa, makro i kompaktowe akcje (+, ołówek, kosz) */}
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
                     <span className="inline-block text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-400 mb-1">
@@ -1357,7 +1360,6 @@ export function RecipesTab({ selectedDate, mealSlots, onMealLogged }: RecipesTab
                   </div>
                 </div>
 
-                {/* Przyciski przesuwania kolejności */}
                 {manageOrderMode && (
                   <div className="flex items-center justify-between pt-1.5 border-t border-zinc-800/80">
                     <span className="text-[11px] text-zinc-400">
@@ -1384,7 +1386,6 @@ export function RecipesTab({ selectedDate, mealSlots, onMealLogged }: RecipesTab
                   </div>
                 )}
 
-                {/* Formularz dodawania przepisu do jadłospisu */}
                 {isLogOpen && (
                   <div className="bg-zinc-950 border border-emerald-500/30 rounded-xl p-3 space-y-2.5">
                     <div className="flex gap-1.5">
@@ -1488,7 +1489,6 @@ export function RecipesTab({ selectedDate, mealSlots, onMealLogged }: RecipesTab
                   </div>
                 )}
 
-                {/* Przycisk rozwijania szczegółów przepisu */}
                 <button
                   type="button"
                   onClick={() =>
@@ -1517,7 +1517,6 @@ export function RecipesTab({ selectedDate, mealSlots, onMealLogged }: RecipesTab
 
                 {isDetailsOpen && (
                   <div className="bg-zinc-950/80 border border-zinc-800/80 rounded-xl p-3 space-y-3 overflow-hidden">
-                    {/* 1. Składniki pogrupowane na sekcje */}
                     <div className="space-y-2.5">
                       <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
                         {isEn ? 'Ingredients' : 'Składniki'}
@@ -1547,7 +1546,6 @@ export function RecipesTab({ selectedDate, mealSlots, onMealLogged }: RecipesTab
                       ))}
                     </div>
 
-                    {/* 2. Instrukcja przygotowania poniżej składników */}
                     {r.instructions && (
                       <div className="pt-2.5 border-t border-zinc-800/80 space-y-1">
                         <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
